@@ -1,0 +1,303 @@
+import 'dotenv/config';
+import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { createServer as createViteServer } from 'vite';
+import {
+  analyzeUploadedMedia,
+  runRobotMind,
+  transcribeAudioBuffer,
+  type HistoryTurn,
+} from './api/_lib/geminiRobot.js';
+import {
+  getGoogleMapsApiKey,
+  searchCityPhotosAndPlace,
+} from './api/_lib/placesAndImages.js';
+import {
+  issueScopeToken,
+  verifyScopeToken,
+  verifyServerPasscode,
+  type PasscodeScope,
+} from './api/_lib/accessControl.js';
+import {
+  buildVercelZipBuffer,
+  getProjectManifest,
+  readAllowlistedProjectFile,
+} from './api/_lib/vercelExporter.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+const PORT = Number(process.env.PORT || 3000);
+const isProduction = process.env.NODE_ENV === 'production';
+
+async function startServer() {
+  const app = express();
+  app.use(express.json({ limit: '16mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+
+  app.post('/api/access/verify', (req, res) => {
+    const { scope, passcode } = req.body as {
+      scope?: unknown;
+      passcode?: unknown;
+    };
+    const validScope: PasscodeScope | null =
+      scope === 'bank' || scope === 'admin' ? scope : null;
+
+    if (!validScope || typeof passcode !== 'string' || !passcode.trim()) {
+      return res.status(400).json({ error: 'Dados de verificação inválidos.' });
+    }
+
+    if (!verifyServerPasscode(validScope, passcode)) {
+      return res.status(401).json({ ok: false, error: 'Senha incorreta.' });
+    }
+
+    const token = issueScopeToken(validScope);
+    return res.json({ ok: true, scope: validScope, token });
+  });
+
+  app.get('/api/admin/export', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : '';
+    if (!token || !verifyScopeToken(token, 'admin')) {
+      return res
+        .status(401)
+        .json({ error: 'Acesso restrito ao administrador autenticado.' });
+    }
+
+    const action =
+      typeof req.query.action === 'string' ? req.query.action : 'manifest';
+    const projectRoot = process.cwd();
+
+    if (action === 'zip') {
+      const zipBuffer = buildVercelZipBuffer(projectRoot);
+      const dateTag = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="jhon-ia-vercel-${dateTag}.zip"`,
+      );
+      return res.status(200).send(zipBuffer);
+    }
+
+    if (action === 'file') {
+      const filePath =
+        typeof req.query.path === 'string' ? req.query.path : '';
+      const file = readAllowlistedProjectFile(projectRoot, filePath);
+      if (!file) {
+        return res
+          .status(404)
+          .json({ error: 'Arquivo não encontrado ou não permitido.' });
+      }
+      return res.json(file);
+    }
+
+    return res.json(getProjectManifest(projectRoot));
+  });
+
+  app.get('/api/maps-config', (_req, res) => {
+    const apiKey = getGoogleMapsApiKey();
+    res.json({
+      enabled: Boolean(apiKey),
+      apiKey,
+    });
+  });
+
+  app.post('/api/places/search', async (req, res) => {
+    try {
+      const { query, lat, lng } = req.body as {
+        query?: unknown;
+        lat?: unknown;
+        lng?: unknown;
+      };
+
+      if (typeof query !== 'string' || !query.trim() || query.length > 200) {
+        return res.status(400).json({ error: 'Consulta de cidade ou local inválida.' });
+      }
+
+      const userLatLng =
+        typeof lat === 'number' &&
+        typeof lng === 'number' &&
+        Number.isFinite(lat) &&
+        Number.isFinite(lng)
+          ? { lat, lng }
+          : undefined;
+
+      const result = await searchCityPhotosAndPlace(query, userLatLng);
+      if (result.quotaExceeded) {
+        return res.status(429).json(result);
+      }
+      return res.json(result);
+    } catch (error) {
+      console.error('Places search error:', error);
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Erro ao buscar fotos e localização no Google Maps.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/robot/transcribe', async (req, res) => {
+    try {
+      const { audioBase64, mimeType } = req.body as {
+        audioBase64?: unknown;
+        mimeType?: unknown;
+      };
+
+      if (
+        typeof audioBase64 !== 'string' ||
+        audioBase64.length < 16 ||
+        audioBase64.length > 15_000_000
+      ) {
+        return res.status(400).json({ error: 'Áudio inválido ou muito grande.' });
+      }
+
+      const text = await transcribeAudioBuffer(
+        audioBase64,
+        typeof mimeType === 'string' ? mimeType : 'audio/webm',
+      );
+      return res.json({ text });
+    } catch (error) {
+      console.error('Transcribe error:', error);
+      const msg =
+        error instanceof Error ? error.message : 'Erro ao transcrever áudio.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/robot/think', async (req, res) => {
+    try {
+      const { message, history, speak, userLocation, robotConfig } = req.body as {
+        message?: unknown;
+        history?: unknown;
+        speak?: unknown;
+        userLocation?: unknown;
+        robotConfig?: unknown;
+      };
+
+      if (
+        typeof message !== 'string' ||
+        !message.trim() ||
+        message.length > 8000
+      ) {
+        return res.status(400).json({ error: 'Mensagem inválida.' });
+      }
+
+      const safeHistory: HistoryTurn[] = Array.isArray(history)
+        ? history
+            .filter(
+              (item): item is HistoryTurn =>
+                Boolean(item) &&
+                typeof item === 'object' &&
+                (item.role === 'user' || item.role === 'robot') &&
+                typeof item.text === 'string' &&
+                item.text.trim().length > 0,
+            )
+            .slice(-20)
+        : [];
+
+      const locObj = userLocation as { lat?: unknown; lng?: unknown } | undefined;
+      const safeLocation =
+        locObj &&
+        typeof locObj.lat === 'number' &&
+        typeof locObj.lng === 'number' &&
+        Number.isFinite(locObj.lat) &&
+        Number.isFinite(locObj.lng)
+          ? { lat: locObj.lat, lng: locObj.lng }
+          : undefined;
+
+      const cfgObj = robotConfig as
+        | { robotName?: unknown; robotPersonalityPrompt?: unknown }
+        | undefined;
+      const safeRobotConfig = cfgObj
+        ? {
+            robotName:
+              typeof cfgObj.robotName === 'string' ? cfgObj.robotName : undefined,
+            robotPersonalityPrompt:
+              typeof cfgObj.robotPersonalityPrompt === 'string'
+                ? cfgObj.robotPersonalityPrompt
+                : undefined,
+          }
+        : undefined;
+
+      const result = await runRobotMind({
+        message,
+        history: safeHistory,
+        speak: speak === true,
+        userLocation: safeLocation,
+        robotConfig: safeRobotConfig,
+      });
+
+      return res.json(result);
+    } catch (error) {
+      console.error('Think error:', error);
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Erro ao processar inteligência de Jhon.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/robot/analyze-media', async (req, res) => {
+    try {
+      const { imageBase64, mimeType, instruction } = req.body as {
+        imageBase64?: unknown;
+        mimeType?: unknown;
+        instruction?: unknown;
+      };
+
+      if (
+        typeof imageBase64 !== 'string' ||
+        imageBase64.length < 32 ||
+        imageBase64.length > 10_000_000
+      ) {
+        return res
+          .status(400)
+          .json({ error: 'Imagem inválida ou muito grande.' });
+      }
+
+      const result = await analyzeUploadedMedia({
+        imageBase64,
+        mimeType: typeof mimeType === 'string' ? mimeType : 'image/png',
+        instruction: typeof instruction === 'string' ? instruction : undefined,
+      });
+
+      return res.json(result);
+    } catch (error) {
+      console.error('Analyze media error:', error);
+      const msg =
+        error instanceof Error ? error.message : 'Erro ao analisar mídia.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  if (!isProduction) {
+    const vite = await createViteServer({
+      server: { middlewareMode: true },
+      appType: 'spa',
+    });
+    app.use(vite.middlewares);
+  } else {
+    const distPath = path.resolve(__dirname, 'dist');
+    app.use(express.static(distPath));
+    app.get('*', (_req, res) => {
+      res.sendFile(path.join(distPath, 'index.html'));
+    });
+  }
+
+  app.listen(PORT, '0.0.0.0', () => {
+    console.log(`Server listening on http://0.0.0.0:${PORT}`);
+  });
+}
+
+startServer().catch((err) => {
+  console.error('Failed to start server:', err);
+  process.exit(1);
+});

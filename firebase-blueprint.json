@@ -1,0 +1,392 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered Google user profile and optional hashed bank lock settings.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "bankLockHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "bankLockSalt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "ConversationMessage": {
+      "title": "ConversationMessage",
+      "description": "A single spoken or generated turn stored inside the robot's persistent memory.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "robot"],
+          "maxLength": 16
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8000
+        },
+        "hasArtifact": {
+          "type": "boolean"
+        },
+        "artifactId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "role", "text", "hasArtifact", "createdAt"]
+    },
+    "WorkspaceArtifact": {
+      "title": "WorkspaceArtifact",
+      "description": "An interactive preview, terminal output, code build, or grounded link collection created by the robot.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["preview", "terminal", "links", "document"],
+          "maxLength": 20
+        },
+        "htmlContent": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "codeOrTerminal": {
+          "type": "string",
+          "maxLength": 50000
+        },
+        "summary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "links": {
+          "type": "array",
+          "description": "Grounded web links associated with the artifact."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "mode", "summary", "createdAt"]
+    },
+    "AssistantTask": {
+      "title": "AssistantTask",
+      "description": "A user or client task managed and completed by the auxiliary mini-robot inside the workspace.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "category": {
+          "type": "string",
+          "enum": ["cadastro", "gerenciamento", "site", "gps", "fotos", "midia", "pesquisa"],
+          "maxLength": 30
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pendente", "em_andamento", "concluida"],
+          "maxLength": 24
+        },
+        "targetTab": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "details": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["userId", "title", "category", "status", "targetTab", "createdAt", "updatedAt"]
+    },
+    "PublishedSite": {
+      "title": "PublishedSite",
+      "description": "A generated website or management system (PDV, payroll, timeclock) accessible via unique link and editable from the admin panel.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "htmlContent": {
+          "type": "string",
+          "maxLength": 150000
+        },
+        "adminConfig": {
+          "type": "object",
+          "description": "Editable site & management system branding and module settings."
+        },
+        "isPublished": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "category",
+        "htmlContent",
+        "adminConfig",
+        "isPublished",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PlatformConfig": {
+      "title": "PlatformConfig",
+      "description": "Global robot appearance, intelligence behavior, search quota, and admin contact settings controlled by Raimundo Netto.",
+      "type": "object",
+      "properties": {
+        "robotName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "robotPersonalityPrompt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "palette": {
+          "type": "string",
+          "enum": ["cyan", "violet", "amber", "emerald"]
+        },
+        "expression": {
+          "type": "string",
+          "enum": ["contemplation", "analysis", "pulse"]
+        },
+        "universeSpeed": {
+          "type": "number"
+        },
+        "holoDensity": {
+          "type": "number"
+        },
+        "autoOrbit": {
+          "type": "boolean"
+        },
+        "maxFreeSearches": {
+          "type": "number"
+        },
+        "adminWhatsapp": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "adminOwnerName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "pixKey": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "pixBank": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "robotName",
+        "palette",
+        "expression",
+        "universeSpeed",
+        "holoDensity",
+        "autoOrbit",
+        "maxFreeSearches",
+        "adminWhatsapp",
+        "adminOwnerName",
+        "updatedAt"
+      ]
+    },
+    "PlatformUser": {
+      "title": "PlatformUser",
+      "description": "Platform access directory tracking user block status, search quota (max 10 free), management package unlock, and admin-generated access passcodes.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "goal": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "isBlocked": {
+          "type": "boolean"
+        },
+        "searchCount": {
+          "type": "number"
+        },
+        "managementPackageUnlocked": {
+          "type": "boolean"
+        },
+        "accessCodeHash": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "accessCodeSalt": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "accessPaymentNote": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "email",
+        "isBlocked",
+        "searchCount",
+        "managementPackageUnlocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/profile/{docId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private Google-authenticated user registration profile and optional database password hash."
+    },
+    "/users/{userId}/conversations/{messageId}": {
+      "schema": { "$ref": "#/entities/ConversationMessage" },
+      "description": "Persistent voice conversation turns stored inside the robot's memory per user."
+    },
+    "/users/{userId}/artifacts/{artifactId}": {
+      "schema": { "$ref": "#/entities/WorkspaceArtifact" },
+      "description": "Created web previews, terminal builds, documents, and links saved per user."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/AssistantTask" },
+      "description": "Interactive tasks managed by the auxiliary copy of Jhon for users and clients."
+    },
+    "/published_sites/{siteId}": {
+      "schema": { "$ref": "#/entities/PublishedSite" },
+      "description": "Shareable websites and business management systems generated with unique links and editable via the admin panel."
+    },
+    "/platform_config/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformConfig" },
+      "description": "Global platform configuration and robot parameters managed by administrator Raimundo Netto."
+    },
+    "/platform_users/{userId}": {
+      "schema": { "$ref": "#/entities/PlatformUser" },
+      "description": "User access control, search quota counters (10 max free), block status, and access unlock records."
+    }
+  }
+}

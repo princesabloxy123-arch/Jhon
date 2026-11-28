@@ -1,0 +1,1234 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User,
+} from 'firebase/auth';
+import {
+  ImagePlus,
+  Mic,
+  MicOff,
+  Settings2,
+  Shield,
+  Terminal,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { AccessPaywallModal } from './components/AccessPaywallModal';
+import { AdminMasterModal } from './components/AdminMasterModal';
+import { AuthRegistrationModal } from './components/AuthRegistrationModal';
+import { HologramCanvas } from './components/HologramCanvas';
+import { WorkspaceDrawer } from './components/WorkspaceDrawer';
+import {
+  loadSiteLocalFallback,
+  saveSiteLocalFallback,
+} from './data/siteTemplates';
+import { useRobotVoice } from './hooks/useRobotVoice';
+import { auth, googleProvider } from './lib/firebase';
+import {
+  DEFAULT_PLATFORM_CONFIG,
+  activatePackageWithGeneratedCode,
+  deleteAssistantTaskFromDb,
+  deletePublishedSiteFromDb,
+  deleteWorkspaceArtifactFromDb,
+  ensurePlatformUserRecord,
+  generateSafeId,
+  getPublishedSiteById,
+  getUserProfileFromDb,
+  incrementPlatformUserSearchCount,
+  isOwnerAdminEmail,
+  saveAssistantTaskToDb,
+  saveConversationTurnToDb,
+  savePublishedSiteToDb,
+  saveUserProfileToDb,
+  saveWorkspaceArtifactToDb,
+  submitUserPaymentRequest,
+  subscribeAssistantTasks,
+  subscribePlatformConfig,
+  subscribePlatformUser,
+  subscribePublishedSites,
+  subscribeRobotMemory,
+} from './lib/robotMemory';
+import type {
+  AdminConfig,
+  AssistantTask,
+  AssistantTaskCategory,
+  CitySearchResult,
+  ConversationMessage,
+  GroundingLink,
+  HologramSettings,
+  PlatformConfig,
+  PlatformUser,
+  PreviewSubMode,
+  PublishedSite,
+  RobotActivityState,
+  UploadedMedia,
+  UserProfile,
+  WorkspaceArtifact,
+  WorkspaceTabMode,
+} from './types/hologram';
+
+interface ThinkApiResponse {
+  replyText?: string;
+  audioBase64?: string | null;
+  workspaceArtifact?: {
+    title: string;
+    mode: 'preview' | 'terminal' | 'links' | 'document';
+    htmlContent?: string;
+    codeOrTerminal?: string;
+    summary: string;
+    links: GroundingLink[];
+  } | null;
+  citySearchResult?: CitySearchResult | null;
+  links?: GroundingLink[];
+  action?:
+    | 'open_workspace'
+    | 'close_workspace'
+    | 'open_memory'
+    | 'open_templates'
+    | 'open_studio'
+    | 'open_gps'
+    | 'open_photos'
+    | null;
+  activeRouter?: string;
+  error?: string;
+}
+
+function isAuthorizedUser(u: User | null): u is User {
+  return Boolean(u && u.emailVerified);
+}
+
+export default function App() {
+  const [standaloneSiteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('site');
+    return raw && /^[a-zA-Z0-9_-]{1,128}$/.test(raw) ? raw : null;
+  });
+  const [standaloneSite, setStandaloneSite] = useState<PublishedSite | null>(
+    null,
+  );
+  const [standaloneLoading, setStandaloneLoading] = useState<boolean>(
+    Boolean(standaloneSiteId),
+  );
+
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [messages, setMessages] = useState<ConversationMessage[]>([]);
+  const [artifacts, setArtifacts] = useState<WorkspaceArtifact[]>([]);
+  const [publishedSites, setPublishedSites] = useState<PublishedSite[]>([]);
+  const [tasks, setTasks] = useState<AssistantTask[]>([]);
+  const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
+  const [currentArtifact, setCurrentArtifact] =
+    useState<WorkspaceArtifact | null>(null);
+  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [floatingMode, setFloatingMode] = useState(true);
+  const [activeTab, setActiveTab] = useState<WorkspaceTabMode>('preview');
+  const [previewSubMode, setPreviewSubMode] = useState<PreviewSubMode>('site');
+  const [isThinking, setIsThinking] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [uploadedMedia, setUploadedMedia] = useState<UploadedMedia | null>(
+    null,
+  );
+
+  // Google Maps Platform state (Live GPS + City Photos + Quota monitor)
+  const [mapsApiKey, setMapsApiKey] = useState<string>(
+    () => (import.meta.env.VITE_GOOGLE_MAPS_API_KEY as string | undefined) || '',
+  );
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+  const [userLocation, setUserLocation] = useState<{
+    lat: number;
+    lng: number;
+  } | null>(null);
+  const [citySearch, setCitySearch] = useState<CitySearchResult | null>(null);
+
+  // Admin Raimundo Netto, Global Config, User Blocking & 10-Search Paywall State
+  const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(
+    DEFAULT_PLATFORM_CONFIG,
+  );
+  const [platformUser, setPlatformUser] = useState<PlatformUser | null>(null);
+  const [localSearchCount, setLocalSearchCount] = useState(0);
+  const [adminModalOpen, setAdminModalOpen] = useState(false);
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [paywallOpen, setPaywallOpen] = useState(false);
+  const [paywallReason, setPaywallReason] = useState<
+    'search_limit' | 'package_locked'
+  >('package_locked');
+
+  const isOwnerAdmin = isAuthorizedUser(user) && isOwnerAdminEmail(user.email);
+  const isPackageUnlocked = Boolean(
+    isOwnerAdmin || adminUnlocked || platformUser?.managementPackageUnlocked,
+  );
+  const searchesUsed = platformUser?.searchCount ?? localSearchCount;
+
+  const messagesRef = useRef<ConversationMessage[]>([]);
+  const userRef = useRef<User | null>(null);
+  const userLocationRef = useRef<{ lat: number; lng: number } | null>(null);
+  const speakerEnabledRef = useRef<boolean>(true);
+  const platformConfigRef = useRef<PlatformConfig>(platformConfig);
+  const platformUserRef = useRef<PlatformUser | null>(platformUser);
+  const isPackageUnlockedRef = useRef<boolean>(isPackageUnlocked);
+  const adminUnlockedRef = useRef<boolean>(adminUnlocked);
+  const isOwnerAdminRef = useRef<boolean>(isOwnerAdmin);
+  const localSearchCountRef = useRef<number>(localSearchCount);
+  const mediaInputRef = useRef<HTMLInputElement | null>(null);
+  const mediaObjectUrlRef = useRef<string | null>(null);
+  const playAudioRef = useRef<
+    (audioBase64: string | null, fallbackText: string) => Promise<void>
+  >(async () => {});
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
+
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  useEffect(() => {
+    userLocationRef.current = userLocation;
+  }, [userLocation]);
+
+  useEffect(() => {
+    platformConfigRef.current = platformConfig;
+  }, [platformConfig]);
+
+  useEffect(() => {
+    platformUserRef.current = platformUser;
+  }, [platformUser]);
+
+  useEffect(() => {
+    isPackageUnlockedRef.current = isPackageUnlocked;
+  }, [isPackageUnlocked]);
+
+  useEffect(() => {
+    adminUnlockedRef.current = adminUnlocked;
+  }, [adminUnlocked]);
+
+  useEffect(() => {
+    isOwnerAdminRef.current = isOwnerAdmin;
+  }, [isOwnerAdmin]);
+
+  useEffect(() => {
+    localSearchCountRef.current = localSearchCount;
+  }, [localSearchCount]);
+
+  // Listen to Tier 1/Tier 2 Google Maps Platform quota exceeded events & fetch config
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+
+    fetch('/api/maps-config')
+      .then((r) => r.json())
+      .then((d: { apiKey?: string }) => {
+        if (typeof d.apiKey === 'string' && d.apiKey.trim()) {
+          setMapsApiKey(d.apiKey.trim());
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      window.removeEventListener('gmp-quota-exceeded', onQuota);
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (mediaObjectUrlRef.current) {
+        URL.revokeObjectURL(mediaObjectUrlRef.current);
+      }
+    };
+  }, []);
+
+  // Standalone generated link viewer (/?site=<siteId>)
+  useEffect(() => {
+    if (!standaloneSiteId) return;
+    let active = true;
+    setStandaloneLoading(true);
+
+    (async () => {
+      try {
+        const remote = await getPublishedSiteById(standaloneSiteId);
+        if (active && remote) {
+          setStandaloneSite(remote);
+          setStandaloneLoading(false);
+          return;
+        }
+      } catch {
+        // Fallback to local cache if offline or unpublished locally
+      }
+      const local = loadSiteLocalFallback(standaloneSiteId);
+      if (active) {
+        setStandaloneSite(local);
+        setStandaloneLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+    };
+  }, [standaloneSiteId]);
+
+  // Listen for Firebase Auth & sync per-user Firestore profile, memory, tasks, platform user & sites
+  useEffect(() => {
+    if (standaloneSiteId) return;
+    let unsubMemory = () => {};
+    let unsubSites = () => {};
+    let unsubTasks = () => {};
+    let unsubPlatformCfg = () => {};
+    let unsubPlatformUser = () => {};
+    let active = true;
+
+    const unsubAuth = onAuthStateChanged(auth, (nextUser) => {
+      unsubMemory();
+      unsubSites();
+      unsubTasks();
+      unsubPlatformCfg();
+      unsubPlatformUser();
+      setUser(nextUser);
+      setAuthChecked(true);
+      setAuthError(null);
+
+      if (isAuthorizedUser(nextUser)) {
+        setProfileLoading(true);
+        getUserProfileFromDb(nextUser.uid)
+          .then((profile) => {
+            if (!active) return;
+            setUserProfile(profile);
+            setProfileLoading(false);
+            if (profile && nextUser.email) {
+              void ensurePlatformUserRecord({
+                userId: nextUser.uid,
+                displayName:
+                  profile.displayName || nextUser.displayName || 'Usuário',
+                email: profile.email || nextUser.email,
+                phone: profile.phone,
+                goal: profile.goal,
+              }).catch(() => {});
+            }
+          })
+          .catch(() => {
+            if (active) setProfileLoading(false);
+          });
+
+        unsubPlatformCfg = subscribePlatformConfig((cfg) => {
+          setPlatformConfig(cfg);
+        });
+        unsubPlatformUser = subscribePlatformUser(nextUser.uid, (pu) => {
+          setPlatformUser(pu);
+        });
+
+        unsubMemory = subscribeRobotMemory(
+          nextUser.uid,
+          (dbMessages) => {
+            setMessages(dbMessages);
+          },
+          (dbArtifacts) => {
+            setArtifacts(dbArtifacts);
+          },
+          (err) => {
+            console.error('Erro ao sincronizar memória de Jhon:', err);
+          },
+        );
+        unsubSites = subscribePublishedSites(
+          nextUser.uid,
+          (dbSites) => {
+            setPublishedSites(dbSites);
+          },
+          (err) => {
+            console.error('Erro ao sincronizar sites publicados:', err);
+          },
+        );
+        unsubTasks = subscribeAssistantTasks(
+          nextUser.uid,
+          (dbTasks) => {
+            setTasks(dbTasks);
+          },
+          (err) => {
+            console.error('Erro ao sincronizar tarefas:', err);
+          },
+        );
+      } else {
+        setUserProfile(null);
+        setPlatformUser(null);
+        setProfileLoading(false);
+        setMessages([]);
+        setArtifacts([]);
+        setPublishedSites([]);
+        setTasks([]);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubMemory();
+      unsubSites();
+      unsubTasks();
+      unsubPlatformCfg();
+      unsubPlatformUser();
+      unsubAuth();
+    };
+  }, [standaloneSiteId]);
+
+  const handleConnectGoogle = useCallback(async () => {
+    setAuthError(null);
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (isAuthorizedUser(cred.user)) {
+        for (const msg of messagesRef.current) {
+          await saveConversationTurnToDb(cred.user.uid, msg).catch(() => {});
+        }
+      }
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Falha ao conectar conta Google.';
+      setAuthError(msg);
+      throw err;
+    }
+  }, []);
+
+  const handleSaveRegistrationProfile = useCallback(
+    async (data: { displayName: string; phone: string; goal: string }) => {
+      const u = userRef.current;
+      if (!isAuthorizedUser(u) || !u.email) {
+        throw new Error('Conecte sua conta Google verificada primeiro.');
+      }
+      await saveUserProfileToDb(u.uid, {
+        displayName: data.displayName,
+        email: u.email,
+        phone: data.phone,
+        goal: data.goal,
+      });
+      await ensurePlatformUserRecord({
+        userId: u.uid,
+        displayName: data.displayName,
+        email: u.email,
+        phone: data.phone,
+        goal: data.goal,
+      }).catch(() => {});
+      const updated = await getUserProfileFromDb(u.uid);
+      setUserProfile(
+        updated ?? {
+          userId: u.uid,
+          displayName: data.displayName,
+          email: u.email,
+          phone: data.phone,
+          goal: data.goal,
+          createdAtMs: Date.now(),
+          updatedAtMs: Date.now(),
+        },
+      );
+    },
+    [],
+  );
+
+  const handleSaveBankLock = useCallback(async (hash: string, salt: string) => {
+    const u = userRef.current;
+    if (!isAuthorizedUser(u) || !u.email) return;
+    await saveUserProfileToDb(u.uid, {
+      displayName: userProfile?.displayName || u.displayName || 'Usuário',
+      email: u.email,
+      bankLockHash: hash,
+      bankLockSalt: salt,
+    });
+    setUserProfile((prev) =>
+      prev
+        ? { ...prev, bankLockHash: hash, bankLockSalt: salt }
+        : {
+            userId: u.uid,
+            displayName: u.displayName || 'Usuário',
+            email: u.email!,
+            bankLockHash: hash,
+            bankLockSalt: salt,
+            createdAtMs: Date.now(),
+            updatedAtMs: Date.now(),
+          },
+    );
+  }, [userProfile?.displayName]);
+
+  const handleSignOut = useCallback(async () => {
+    await signOut(auth);
+    setWorkspaceOpen(false);
+    setUserProfile(null);
+  }, []);
+
+  const handleCreateTask = useCallback(
+    async (input: {
+      title: string;
+      category: AssistantTaskCategory;
+      targetTab: string;
+      details?: string;
+    }) => {
+      const u = userRef.current;
+      if (!isAuthorizedUser(u)) return;
+      const now = Date.now();
+      const task: AssistantTask = {
+        id: generateSafeId('task'),
+        userId: u.uid,
+        title: input.title,
+        category: input.category,
+        status: 'pendente',
+        targetTab: input.targetTab,
+        details: input.details,
+        createdAtMs: now,
+        updatedAtMs: now,
+      };
+      await saveAssistantTaskToDb(u.uid, task, false);
+    },
+    [],
+  );
+
+  const handleUpdateTask = useCallback(async (task: AssistantTask) => {
+    const u = userRef.current;
+    if (!isAuthorizedUser(u)) return;
+    await saveAssistantTaskToDb(u.uid, task, true);
+  }, []);
+
+  const handleDeleteTask = useCallback(async (taskId: string) => {
+    const u = userRef.current;
+    if (!isAuthorizedUser(u)) return;
+    await deleteAssistantTaskFromDb(u.uid, taskId);
+  }, []);
+
+  const handleSpeakFeedback = useCallback(async (text: string) => {
+    if (!speakerEnabledRef.current || !text.trim()) return;
+    setIsSpeaking(true);
+    try {
+      await playAudioRef.current(null, text);
+    } finally {
+      setIsSpeaking(false);
+    }
+  }, []);
+
+  const consumeSearchQuota = useCallback(async (): Promise<boolean> => {
+    if (
+      platformUserRef.current?.isBlocked &&
+      !adminUnlockedRef.current &&
+      !isOwnerAdminRef.current
+    ) {
+      return false;
+    }
+    if (isPackageUnlockedRef.current) {
+      return true;
+    }
+    const used =
+      platformUserRef.current?.searchCount ?? localSearchCountRef.current;
+    const maxFree = platformConfigRef.current.maxFreeSearches || 10;
+    if (used >= maxFree) {
+      setPaywallReason('search_limit');
+      setPaywallOpen(true);
+      return false;
+    }
+    const nextCount = used + 1;
+    setLocalSearchCount(nextCount);
+    const u = userRef.current;
+    if (isAuthorizedUser(u)) {
+      void incrementPlatformUserSearchCount(u.uid, nextCount).catch((err) =>
+        console.error('Erro ao registrar contagem de pesquisa:', err),
+      );
+    }
+    return true;
+  }, []);
+
+  const processUserPrompt = useCallback(
+    async (userText: string) => {
+      const cleanText = userText.trim();
+      if (!cleanText) return;
+
+      const allowed = await consumeSearchQuota();
+      if (!allowed) return;
+
+      setIsThinking(true);
+      const userMsgId = generateSafeId('u');
+      const userMsg: ConversationMessage = {
+        id: userMsgId,
+        role: 'user',
+        text: cleanText,
+        hasArtifact: false,
+        createdAtMs: Date.now(),
+      };
+
+      setMessages((prev) => [...prev, userMsg]);
+      const activeUid = isAuthorizedUser(userRef.current)
+        ? userRef.current.uid
+        : null;
+
+      if (activeUid) {
+        void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
+          console.error(e),
+        );
+      }
+
+      try {
+        const historyPayload = messagesRef.current.slice(-16).map((m) => ({
+          role: m.role,
+          text: m.text,
+        }));
+
+        const res = await fetch('/api/robot/think', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: cleanText,
+            history: historyPayload,
+            speak: speakerEnabledRef.current,
+            userLocation: userLocationRef.current ?? undefined,
+            robotConfig: {
+              robotName: platformConfigRef.current.robotName,
+              robotPersonalityPrompt:
+                platformConfigRef.current.robotPersonalityPrompt,
+            },
+          }),
+        });
+
+      const data = (await res.json()) as ThinkApiResponse;
+      if (!res.ok) {
+        throw new Error(data.error || 'Erro ao processar resposta de Jhon.');
+      }
+
+      const replyText =
+        data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
+
+      let savedArtifact: WorkspaceArtifact | null = null;
+      if (data.citySearchResult) {
+        if (data.citySearchResult.quotaExceeded) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        } else {
+          setCitySearch(data.citySearchResult);
+          setActiveTab('preview');
+          setPreviewSubMode('photos');
+          setWorkspaceOpen(true);
+        }
+      }
+
+      if (data.workspaceArtifact) {
+        savedArtifact = {
+          id: generateSafeId('art'),
+          title: data.workspaceArtifact.title,
+          mode: data.workspaceArtifact.mode,
+          htmlContent: data.workspaceArtifact.htmlContent,
+          codeOrTerminal: data.workspaceArtifact.codeOrTerminal,
+          summary: data.workspaceArtifact.summary,
+          links: data.workspaceArtifact.links ?? [],
+          createdAtMs: Date.now(),
+        };
+
+        setActiveSiteId(null);
+        setCurrentArtifact(savedArtifact);
+        setArtifacts((prev) => [savedArtifact!, ...prev]);
+        setPreviewSubMode('site');
+        setActiveTab(savedArtifact.mode);
+        setWorkspaceOpen(true);
+
+        if (activeUid) {
+          void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
+            console.error(e),
+          );
+        }
+      } else if (data.action === 'open_gps') {
+        setActiveTab('preview');
+        setPreviewSubMode('gps');
+        setWorkspaceOpen(true);
+      } else if (data.action === 'open_photos') {
+        setActiveTab('preview');
+        setPreviewSubMode('photos');
+        setWorkspaceOpen(true);
+      } else if (data.action === 'open_memory') {
+        setActiveTab('memory');
+        setWorkspaceOpen(true);
+      } else if (data.action === 'open_templates') {
+        setActiveTab('templates');
+        setWorkspaceOpen(true);
+      } else if (data.action === 'open_studio') {
+        setActiveTab('studio');
+        setWorkspaceOpen(true);
+      } else if (data.action === 'close_workspace') {
+        setWorkspaceOpen(false);
+      }
+
+      const robotMsg: ConversationMessage = {
+        id: generateSafeId('r'),
+        role: 'robot',
+        text: replyText,
+        hasArtifact: Boolean(savedArtifact),
+        artifactId: savedArtifact?.id,
+        createdAtMs: Date.now(),
+      };
+
+      setMessages((prev) => [...prev, robotMsg]);
+      if (activeUid) {
+        void saveConversationTurnToDb(activeUid, robotMsg).catch((e) =>
+          console.error(e),
+        );
+      }
+
+      setIsThinking(false);
+      if (speakerEnabledRef.current) {
+        setIsSpeaking(true);
+        try {
+          await playAudioRef.current(data.audioBase64 ?? null, replyText);
+        } finally {
+          setIsSpeaking(false);
+        }
+      }
+    } catch (err) {
+      setIsThinking(false);
+      const errText =
+        err instanceof Error
+          ? err.message
+          : 'Ocorreu um erro ao processar sua solicitação.';
+      const errMsg: ConversationMessage = {
+        id: generateSafeId('r'),
+        role: 'robot',
+        text: errText,
+        hasArtifact: false,
+        createdAtMs: Date.now(),
+      };
+      setMessages((prev) => [...prev, errMsg]);
+      if (speakerEnabledRef.current) {
+        setIsSpeaking(true);
+        try {
+          await playAudioRef.current(null, errText);
+        } finally {
+          setIsSpeaking(false);
+        }
+      }
+    }
+  }, [consumeSearchQuota]);
+
+  const handleSpeechCaptured = useCallback(
+    async (audioBase64: string, mimeType: string) => {
+      setIsThinking(true);
+      try {
+        const res = await fetch('/api/robot/transcribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ audioBase64, mimeType }),
+        });
+        const data = (await res.json()) as { text?: string; error?: string };
+        const transcript = (data.text ?? '').trim();
+        if (!transcript) {
+          setIsThinking(false);
+          return;
+        }
+        await processUserPrompt(transcript);
+      } catch (err) {
+        setIsThinking(false);
+        console.error('Erro na transcrição:', err);
+      }
+    },
+    [processUserPrompt],
+  );
+
+  // Derive Jhon visual activity state
+  const [micActiveFlag, setMicActiveFlag] = useState(true);
+  const activityState: RobotActivityState = isSpeaking
+    ? 'speaking'
+    : isThinking
+      ? 'thinking'
+      : micActiveFlag
+        ? 'listening'
+        : 'idle';
+
+  const {
+    micEnabled,
+    speakerEnabled,
+    micReady,
+    isHearingSpeech,
+    audioLevelRef,
+    toggleMic,
+    toggleSpeaker,
+    playRobotAudio,
+  } = useRobotVoice({
+    activityState,
+    onSpeechCaptured: handleSpeechCaptured,
+  });
+
+  useEffect(() => {
+    setMicActiveFlag(micEnabled && micReady);
+  }, [micEnabled, micReady]);
+
+  useEffect(() => {
+    speakerEnabledRef.current = speakerEnabled;
+  }, [speakerEnabled]);
+
+  useEffect(() => {
+    playAudioRef.current = playRobotAudio;
+  }, [playRobotAudio]);
+
+  const handleSelectArtifact = useCallback((artifact: WorkspaceArtifact) => {
+    setActiveSiteId(null);
+    setCurrentArtifact(artifact);
+    setPreviewSubMode('site');
+    setActiveTab(artifact.mode);
+  }, []);
+
+  const handleDeleteArtifact = useCallback(
+    async (artifactId: string) => {
+      setArtifacts((prev) => prev.filter((a) => a.id !== artifactId));
+      if (currentArtifact?.id === artifactId) {
+        setCurrentArtifact(null);
+      }
+      if (isAuthorizedUser(user)) {
+        await deleteWorkspaceArtifactFromDb(user.uid, artifactId).catch((e) =>
+          console.error(e),
+        );
+      }
+    },
+    [currentArtifact?.id, user],
+  );
+
+  const handlePublishSite = useCallback(
+    async (params: {
+      id?: string;
+      title: string;
+      category: string;
+      htmlContent: string;
+      adminConfig: AdminConfig;
+    }): Promise<PublishedSite> => {
+      const existing = params.id
+        ? publishedSites.find((s) => s.id === params.id)
+        : undefined;
+      const now = Date.now();
+      const siteId = existing?.id || params.id || generateSafeId('site');
+      const ownerId = isAuthorizedUser(userRef.current)
+        ? userRef.current.uid
+        : 'local_owner';
+
+      const site: PublishedSite = {
+        id: siteId,
+        ownerId: existing?.ownerId || ownerId,
+        title: params.title,
+        category: params.category,
+        htmlContent: params.htmlContent,
+        adminConfig: params.adminConfig,
+        isPublished: true,
+        createdAtMs: existing?.createdAtMs || now,
+        updatedAtMs: now,
+      };
+
+      saveSiteLocalFallback(site);
+      setPublishedSites((prev) => {
+        const rest = prev.filter((s) => s.id !== site.id);
+        return [site, ...rest];
+      });
+      setActiveSiteId(site.id);
+
+      if (isAuthorizedUser(userRef.current)) {
+        await savePublishedSiteToDb(
+          userRef.current.uid,
+          site,
+          Boolean(existing),
+        ).catch((e) => console.error('Erro ao salvar site no banco:', e));
+      }
+
+      return site;
+    },
+    [publishedSites],
+  );
+
+  const handleSelectPublishedSite = useCallback(
+    (site: PublishedSite, targetTab: WorkspaceTabMode = 'preview') => {
+      setActiveSiteId(site.id);
+      setPreviewSubMode('site');
+      setActiveTab(targetTab);
+      setWorkspaceOpen(true);
+    },
+    [],
+  );
+
+  const handleDeletePublishedSite = useCallback(
+    async (siteId: string) => {
+      setPublishedSites((prev) => prev.filter((s) => s.id !== siteId));
+      if (activeSiteId === siteId) {
+        setActiveSiteId(null);
+      }
+      if (isAuthorizedUser(userRef.current)) {
+        await deletePublishedSiteFromDb(siteId).catch((e) => console.error(e));
+      }
+    },
+    [activeSiteId],
+  );
+
+  const handleMediaFileSelected = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      const isVideo = file.type.startsWith('video/');
+      const isImage = file.type.startsWith('image/');
+      if (!isVideo && !isImage) return;
+
+      if (mediaObjectUrlRef.current) {
+        URL.revokeObjectURL(mediaObjectUrlRef.current);
+      }
+      const url = URL.createObjectURL(file);
+      mediaObjectUrlRef.current = url;
+
+      setUploadedMedia({
+        id: generateSafeId('media'),
+        type: isVideo ? 'video' : 'image',
+        name: file.name,
+        url,
+        mimeType: file.type,
+      });
+      setActiveTab('studio');
+      setWorkspaceOpen(true);
+    },
+    [],
+  );
+
+  const handleRestoreBackup = useCallback(
+    (payload: {
+      messages?: ConversationMessage[];
+      artifacts?: WorkspaceArtifact[];
+      sites?: PublishedSite[];
+    }) => {
+      if (Array.isArray(payload.messages)) {
+        setMessages(payload.messages);
+      }
+      if (Array.isArray(payload.artifacts)) {
+        setArtifacts(payload.artifacts);
+      }
+      if (Array.isArray(payload.sites)) {
+        setPublishedSites(payload.sites);
+        for (const s of payload.sites) {
+          saveSiteLocalFallback(s);
+        }
+      }
+    },
+    [],
+  );
+
+  // Standalone generated link page (/?site=<siteId>)
+  if (standaloneSiteId) {
+    if (standaloneLoading) {
+      return (
+        <main className="w-screen h-screen bg-[#03050c] flex items-center justify-center text-slate-300 text-sm">
+          Carregando sistema gerado por Jhon...
+        </main>
+      );
+    }
+
+    if (!standaloneSite) {
+      return (
+        <main className="w-screen h-screen bg-[#03050c] flex flex-col items-center justify-center gap-4 text-center px-6">
+          <p className="text-slate-200 text-sm">
+            Este link não foi encontrado ou ainda não foi sincronizado.
+          </p>
+          <a
+            href="/"
+            className="px-4 py-2 rounded-xl bg-sky-500/25 border border-sky-400/40 text-xs font-medium text-white"
+          >
+            Voltar ao Jhon
+          </a>
+        </main>
+      );
+    }
+
+    return (
+      <main className="relative w-screen h-screen overflow-hidden bg-[#050811]">
+        <iframe
+          title={standaloneSite.title}
+          srcDoc={standaloneSite.htmlContent}
+          sandbox="allow-scripts"
+          className="w-full h-full border-0"
+        />
+        <a
+          href="/"
+          title="Abrir Painel Admin no Jhon"
+          aria-label="Abrir Painel Admin no Jhon"
+          className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#070d1c]/90 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-lg backdrop-blur"
+        >
+          <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
+          <span>Admin Jhon</span>
+        </a>
+      </main>
+    );
+  }
+
+  const needsRegistration =
+    authChecked &&
+    !standaloneSiteId &&
+    (!isAuthorizedUser(user) || (!profileLoading && !userProfile));
+
+  const isUserBlocked = Boolean(
+    isAuthorizedUser(user) &&
+      platformUser?.isBlocked &&
+      !adminUnlocked &&
+      !isOwnerAdmin,
+  );
+
+  const effectiveSettings: HologramSettings = {
+    palette: platformConfig.palette,
+    expression: platformConfig.expression,
+    universeSpeed: platformConfig.universeSpeed,
+    holoDensity: platformConfig.holoDensity,
+    autoOrbit: platformConfig.autoOrbit,
+  };
+
+  return (
+    <div className="w-screen h-screen flex flex-col overflow-hidden bg-[#03050c]">
+      {/* Google Maps Demo Key Quota Banner (shown ONLY when quota exceeded) */}
+      {mapsQuotaExceeded && (
+        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
+          <span>
+            Google Maps Platform quota reached. If you are the app owner, visit{' '}
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline font-semibold text-amber-950 hover:text-amber-800"
+            >
+              maps developer site
+            </a>{' '}
+            for instructions to update your account.
+          </span>
+        </div>
+      )}
+
+      <main className="relative flex flex-1 min-h-0 overflow-hidden bg-[#03050c]">
+        {/* Center / Left Holographic Robot Stage (Jhon) */}
+        <div className="relative flex-1 h-full min-w-0">
+          <HologramCanvas
+            settings={effectiveSettings}
+            cameraPreset="frontal"
+            presetVersion={0}
+            activityState={activityState}
+            audioLevelRef={audioLevelRef}
+          />
+
+          {/* Main Screen Administrator Button (Raimundo Netto) */}
+          <button
+            type="button"
+            onClick={() => setAdminModalOpen(true)}
+            aria-label={`Administrador ${platformConfig.adminOwnerName}`}
+            className="absolute top-4 right-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#070d1c]/88 hover:bg-sky-500/20 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors"
+          >
+            <Shield className="w-4 h-4 text-sky-300" aria-hidden="true" />
+            <span>{platformConfig.adminOwnerName}</span>
+          </button>
+
+          {/* Hidden Photo/Video File Input */}
+          <input
+            ref={mediaInputRef}
+            type="file"
+            accept="image/*,video/*"
+            onChange={handleMediaFileSelected}
+            className="hidden"
+          />
+
+          {/* Icon-only Controls at Bottom Center (zero text on main robot screen) */}
+          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3.5">
+            <button
+              type="button"
+              onClick={toggleMic}
+              aria-pressed={micEnabled}
+              aria-label={
+                micEnabled
+                  ? micReady
+                    ? 'Desativar microfone'
+                    : 'Permitir e ativar microfone'
+                  : 'Ativar microfone'
+              }
+              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                micEnabled
+                  ? isHearingSpeech
+                    ? 'bg-sky-400/28 border-sky-300 text-white scale-105 shadow-[0_0_28px_rgba(56,189,248,0.65)]'
+                    : micReady
+                      ? 'bg-[#070d1c]/88 border-sky-400/50 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]'
+                      : 'bg-[#070d1c]/88 border-amber-400/55 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
+                  : 'bg-[#070d1c]/85 border-white/15 text-slate-400 hover:text-slate-200 hover:border-white/30'
+              }`}
+            >
+              {micEnabled ? (
+                <Mic className="w-6 h-6" aria-hidden="true" />
+              ) : (
+                <MicOff className="w-6 h-6" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={toggleSpeaker}
+              aria-pressed={speakerEnabled}
+              aria-label={
+                speakerEnabled
+                  ? 'Desativar alto-falante'
+                  : 'Ativar alto-falante'
+              }
+              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                speakerEnabled
+                  ? isSpeaking
+                    ? 'bg-sky-400/25 border-sky-300 text-white scale-105 shadow-[0_0_26px_rgba(56,189,248,0.55)]'
+                    : 'bg-[#070d1c]/88 border-sky-400/45 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]'
+                  : 'bg-[#070d1c]/85 border-white/15 text-slate-400 hover:text-slate-200 hover:border-white/30'
+              }`}
+            >
+              {speakerEnabled ? (
+                <Volume2 className="w-6 h-6" aria-hidden="true" />
+              ) : (
+                <VolumeX className="w-6 h-6" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => mediaInputRef.current?.click()}
+              aria-label="Inserir foto ou vídeo para editar"
+              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                uploadedMedia
+                  ? 'bg-sky-400/20 border-sky-300 text-sky-200 shadow-[0_0_20px_rgba(56,189,248,0.35)]'
+                  : 'bg-[#070d1c]/88 border-sky-400/40 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.22)]'
+              }`}
+            >
+              <ImagePlus className="w-6 h-6" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setWorkspaceOpen((o) => !o)}
+              aria-pressed={workspaceOpen}
+              aria-label="Abrir terminal flutuante e modelos"
+              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                workspaceOpen
+                  ? 'bg-sky-400/25 border-sky-300 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)]'
+                  : 'bg-[#070d1c]/88 border-white/20 text-slate-300 hover:border-sky-300 hover:text-white'
+              }`}
+            >
+              <Terminal className="w-6 h-6" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* Floating Terminal / Templates / Admin / GPS / City Photos / Photo & Video Studio / Locked Bank / Mini Jhon */}
+        <WorkspaceDrawer
+          open={workspaceOpen}
+          floating={floatingMode}
+          onToggleFloating={() => setFloatingMode((f) => !f)}
+          activeTab={activeTab}
+          onChangeTab={setActiveTab}
+          previewSubMode={previewSubMode}
+          onChangePreviewSubMode={setPreviewSubMode}
+          onClose={() => setWorkspaceOpen(false)}
+          currentArtifact={currentArtifact}
+          artifacts={artifacts}
+          publishedSites={publishedSites}
+          activeSiteId={activeSiteId}
+          messages={messages}
+          user={user}
+          userProfile={userProfile}
+          isThinking={isThinking}
+          uploadedMedia={uploadedMedia}
+          mapsApiKey={mapsApiKey}
+          userLocation={userLocation}
+          onUpdateUserLocation={setUserLocation}
+          citySearch={citySearch}
+          onUpdateCitySearch={setCitySearch}
+          tasks={tasks}
+          onCreateTask={handleCreateTask}
+          onUpdateTask={handleUpdateTask}
+          onDeleteTask={handleDeleteTask}
+          onSaveBankLock={handleSaveBankLock}
+          onSignOut={handleSignOut}
+          onRequestUpload={() => mediaInputRef.current?.click()}
+          onSpeakFeedback={handleSpeakFeedback}
+          onSelectArtifact={handleSelectArtifact}
+          onDeleteArtifact={handleDeleteArtifact}
+          onPublishSite={handlePublishSite}
+          onSelectPublishedSite={handleSelectPublishedSite}
+          onDeletePublishedSite={handleDeletePublishedSite}
+          onConnectGoogle={handleConnectGoogle}
+          onSendTextCommand={processUserPrompt}
+          onRestoreBackup={handleRestoreBackup}
+          platformConfig={platformConfig}
+          platformUser={platformUser}
+          isPackageUnlocked={isPackageUnlocked}
+          searchesUsed={searchesUsed}
+          adminUnlocked={adminUnlocked}
+          onConsumeSearch={consumeSearchQuota}
+          onOpenPaywall={(reason) => {
+            setPaywallReason(reason);
+            setPaywallOpen(true);
+          }}
+        />
+
+        {/* Mandatory Google Sign-In & Firebase User Registration Modal */}
+        <AuthRegistrationModal
+          open={needsRegistration}
+          user={user}
+          existingProfile={userProfile}
+          authError={authError}
+          onConnectGoogle={handleConnectGoogle}
+          onSaveProfile={handleSaveRegistrationProfile}
+        />
+
+        {/* User Blocked / 10-Search Limit / Management Package WhatsApp Paywall */}
+        <AccessPaywallModal
+          open={isUserBlocked || paywallOpen}
+          reason={isUserBlocked ? 'blocked' : paywallReason}
+          platformUser={platformUser}
+          platformConfig={platformConfig}
+          userEmail={user?.email || userProfile?.email || ''}
+          userName={userProfile?.displayName || user?.displayName || 'Usuário'}
+          onClose={isUserBlocked ? undefined : () => setPaywallOpen(false)}
+          onSubmitPaymentNotice={async (phone, note) => {
+            if (isAuthorizedUser(user)) {
+              await submitUserPaymentRequest(user.uid, phone, note);
+            }
+          }}
+          onActivateWithCode={async (code) => {
+            if (!isAuthorizedUser(user) || !platformUser) return false;
+            return activatePackageWithGeneratedCode(
+              user.uid,
+              code,
+              platformUser,
+            );
+          }}
+        />
+
+        {/* Master Admin Panel (Raimundo Netto) */}
+        <AdminMasterModal
+          open={adminModalOpen}
+          user={user}
+          platformConfig={platformConfig}
+          adminUnlocked={adminUnlocked}
+          adminToken={adminToken}
+          onAdminUnlocked={(token) => {
+            setAdminToken(token);
+            setAdminUnlocked(true);
+          }}
+          onAdminLock={() => {
+            setAdminToken(null);
+            setAdminUnlocked(false);
+          }}
+          onClose={() => setAdminModalOpen(false)}
+          onUpdateLocalConfig={setPlatformConfig}
+          onEditSiteInAdmin={(site) => {
+            handleSelectPublishedSite(site, 'admin');
+          }}
+          onDeleteSite={handleDeletePublishedSite}
+        />
+      </main>
+    </div>
+  );
+}

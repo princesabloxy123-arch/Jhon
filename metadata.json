@@ -1,0 +1,6 @@
+{
+  "name": "Éter Robótico — Holografia Cósmica 3D",
+  "description": "Rosto robótico holográfico em 3D no centro da tela com partículas estelares, nebulosa e movimento orbital do universo.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
