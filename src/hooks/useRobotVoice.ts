@@ -9,6 +9,7 @@ export interface SpeechCaptureMeta {
 
 interface UseRobotVoiceOptions {
   activityState: RobotActivityState;
+  isTurnBusy?: boolean;
   onSpeechCaptured: (
     audioBase64: string,
     mimeType: string,
@@ -102,6 +103,7 @@ function getAudioContextCtor(): typeof AudioContext | null {
 
 export function useRobotVoice({
   activityState,
+  isTurnBusy = false,
   onSpeechCaptured,
   onSpeechProgress,
   onSpeculativeStart,
@@ -112,6 +114,7 @@ export function useRobotVoice({
   const [speakerEnabled, setSpeakerEnabled] = useState(true);
   const [micReady, setMicReady] = useState(false);
   const [micStandby, setMicStandby] = useState(false);
+  const [micPaused, setMicPaused] = useState(false);
   const [autoStandbyEnabled, setAutoStandbyEnabled] = useState(true);
   const [micPermissionGranted, setMicPermissionGranted] = useState<
     boolean | null
@@ -123,6 +126,10 @@ export function useRobotVoice({
   const audioLevelRef = useRef<number>(0);
   const micEnabledRef = useRef<boolean>(true);
   const micStandbyRef = useRef<boolean>(false);
+  const micPausedRef = useRef<boolean>(false);
+  const isTurnBusyRef = useRef<boolean>(isTurnBusy);
+  const turnProcessingRef = useRef<boolean>(false);
+  const reactivateTimerRef = useRef<number | null>(null);
   const autoStandbyEnabledRef = useRef<boolean>(true);
   const highSensitivityRef = useRef<boolean>(true);
   const speakerEnabledRef = useRef<boolean>(true);
@@ -244,8 +251,78 @@ export function useRobotVoice({
     audioLevelRef.current = 0;
   }, []);
 
+  const setInputTracksEnabled = useCallback((enabled: boolean) => {
+    if (streamRef.current) {
+      for (const track of streamRef.current.getTracks()) {
+        track.enabled = enabled;
+      }
+    }
+  }, []);
+
+  const syncTurnMicGate = useCallback(() => {
+    if (reactivateTimerRef.current) {
+      window.clearTimeout(reactivateTimerRef.current);
+      reactivateTimerRef.current = null;
+    }
+
+    const locked = isTurnBusyRef.current || turnProcessingRef.current;
+    if (locked) {
+      micPausedRef.current = true;
+      setMicPaused(true);
+      setInputTracksEnabled(false);
+      if (activityStateRef.current !== 'speaking') {
+        audioLevelRef.current = 0;
+      }
+      return;
+    }
+
+    if (!micEnabledRef.current || micStandbyRef.current) {
+      micPausedRef.current = false;
+      setMicPaused(false);
+      return;
+    }
+
+    // Echo-guard delay (320ms) after Jhon stops speaking so speaker reverb never triggers a new capture
+    reactivateTimerRef.current = window.setTimeout(() => {
+      reactivateTimerRef.current = null;
+      if (
+        isTurnBusyRef.current ||
+        turnProcessingRef.current ||
+        !micEnabledRef.current ||
+        micStandbyRef.current ||
+        (typeof document !== 'undefined' && document.hidden)
+      ) {
+        return;
+      }
+      setInputTracksEnabled(true);
+      if (inputCtxRef.current?.state === 'suspended') {
+        void inputCtxRef.current.resume().catch(() => {});
+      }
+      lastMicActivityRef.current = performance.now();
+      micPausedRef.current = false;
+      setMicPaused(false);
+    }, 320);
+  }, [setInputTracksEnabled]);
+
+  useEffect(() => {
+    isTurnBusyRef.current = isTurnBusy;
+    syncTurnMicGate();
+  }, [isTurnBusy, syncTurnMicGate]);
+
+  useEffect(() => {
+    return () => {
+      if (reactivateTimerRef.current) {
+        window.clearTimeout(reactivateTimerRef.current);
+      }
+    };
+  }, []);
+
   const stopMicPipeline = useCallback(
     (mode: 'manual' | 'standby' = 'manual') => {
+      if (reactivateTimerRef.current) {
+        window.clearTimeout(reactivateTimerRef.current);
+        reactivateTimerRef.current = null;
+      }
       if (vadRafRef.current) {
         cancelAnimationFrame(vadRafRef.current);
         vadRafRef.current = 0;
@@ -279,6 +356,8 @@ export function useRobotVoice({
       setMicReady(false);
       setIsHearingSpeech(false);
       setIsWaitingSpeechEnd(false);
+      micPausedRef.current = false;
+      setMicPaused(false);
       const shouldStandby = mode === 'standby' && micEnabledRef.current;
       micStandbyRef.current = shouldStandby;
       setMicStandby(shouldStandby);
@@ -321,9 +400,15 @@ export function useRobotVoice({
       }
 
       streamRef.current = stream;
+      const shouldLockNow = isTurnBusyRef.current || turnProcessingRef.current;
+      for (const track of stream.getTracks()) {
+        track.enabled = !shouldLockNow;
+      }
       lastMicActivityRef.current = performance.now();
       micStandbyRef.current = false;
       setMicStandby(false);
+      micPausedRef.current = shouldLockNow;
+      setMicPaused(shouldLockNow);
       setMicPermissionGranted(true);
       setMicReady(true);
 
@@ -447,6 +532,8 @@ export function useRobotVoice({
               if (usedSpeculative) {
                 onSpeculativeCancelRef.current?.(seqId);
               }
+              turnProcessingRef.current = false;
+              syncTurnMicGate();
               return;
             }
 
@@ -455,8 +542,16 @@ export function useRobotVoice({
               if (usedSpeculative) {
                 onSpeculativeCancelRef.current?.(seqId);
               }
+              turnProcessingRef.current = false;
+              syncTurnMicGate();
               return;
             }
+
+            // Pause hardware microphone cleanly during processing -> delivery -> Jhon speaking
+            turnProcessingRef.current = true;
+            micPausedRef.current = true;
+            setMicPaused(true);
+            setInputTracksEnabled(false);
 
             try {
               const b64 = await blobToBase64(blob);
@@ -467,6 +562,9 @@ export function useRobotVoice({
               });
             } catch (err) {
               console.error('Speech capture error:', err);
+            } finally {
+              turnProcessingRef.current = false;
+              syncTurnMicGate();
             }
           };
 
@@ -494,6 +592,9 @@ export function useRobotVoice({
         }
 
         const busy =
+          isTurnBusyRef.current ||
+          turnProcessingRef.current ||
+          micPausedRef.current ||
           activityStateRef.current === 'speaking' ||
           activityStateRef.current === 'thinking';
 
@@ -561,7 +662,7 @@ export function useRobotVoice({
               emitProgressSnapshot('progress');
             }
 
-            // Early speculative task execution at 520ms pause while mic stays open up to 1650ms
+            // Early speculative task execution at pause while mic stays open up to hangover
             if (
               !speculativeTriggered &&
               now - lastSpeechAt >= SPECULATIVE_START_MS &&
@@ -580,6 +681,10 @@ export function useRobotVoice({
                 recorderRef.current &&
                 recorderRef.current.state === 'recording'
               ) {
+                // Immediately lock mic gate so no overlapping question starts before onstop completes
+                turnProcessingRef.current = true;
+                micPausedRef.current = true;
+                setMicPaused(true);
                 setIsWaitingSpeechEnd(false);
                 recorderRef.current.stop();
               }
@@ -592,6 +697,7 @@ export function useRobotVoice({
             recorderRef.current &&
             recorderRef.current.state === 'recording'
           ) {
+            suppressCaptureRef.current = true;
             recorderRef.current.stop();
           }
         }
@@ -606,7 +712,7 @@ export function useRobotVoice({
     } finally {
       startingMicRef.current = false;
     }
-  }, [stopMicPipeline]);
+  }, [setInputTracksEnabled, stopMicPipeline, syncTurnMicGate]);
 
   useEffect(() => {
     if (micEnabled) {
@@ -982,6 +1088,9 @@ export function useRobotVoice({
     // If currently recording an utterance, stop cleanly to send it right away
     if (recorderRef.current && recorderRef.current.state === 'recording') {
       suppressCaptureRef.current = false;
+      turnProcessingRef.current = true;
+      micPausedRef.current = true;
+      setMicPaused(true);
       recorderRef.current.stop();
       return;
     }
@@ -1028,6 +1137,9 @@ export function useRobotVoice({
   const finishSpeakingNow = useCallback(() => {
     if (recorderRef.current && recorderRef.current.state === 'recording') {
       suppressCaptureRef.current = false;
+      turnProcessingRef.current = true;
+      micPausedRef.current = true;
+      setMicPaused(true);
       setIsWaitingSpeechEnd(false);
       recorderRef.current.stop();
     }
@@ -1039,6 +1151,7 @@ export function useRobotVoice({
     speakerEnabled,
     micReady,
     micStandby,
+    micPaused,
     autoStandbyEnabled,
     micPermissionGranted,
     isHearingSpeech,

@@ -556,13 +556,19 @@ export default function App() {
     await deleteAssistantTaskFromDb(u.uid, taskId);
   }, []);
 
+  const [turnPhase, setTurnPhase] = useState<
+    'idle' | 'processing' | 'delivering' | 'speaking'
+  >('idle');
+
   const handleSpeakFeedback = useCallback(async (text: string) => {
     if (!speakerEnabledRef.current || !text.trim()) return;
+    setTurnPhase('speaking');
     setIsSpeaking(true);
     try {
       await playAudioRef.current(null, text);
     } finally {
       setIsSpeaking(false);
+      setTurnPhase('idle');
     }
   }, []);
 
@@ -808,18 +814,31 @@ export default function App() {
           setActiveTab('response');
           setWorkspaceOpen(true);
         }
+
+        // Mantém microfone pausado enquanto finaliza entrega antes de falar
+        if (options?.skipAudio || speakerEnabledRef.current) {
+          setTurnPhase('delivering');
+        }
       }
 
-      if (!options?.skipAudio && speakerEnabledRef.current) {
+      if (options?.skipAudio) {
+        return;
+      }
+
+      if (speakerEnabledRef.current) {
+        setTurnPhase('speaking');
         setIsSpeaking(true);
         try {
           await playAudioRef.current(data.audioBase64 ?? null, replyText);
         } finally {
           setIsSpeaking(false);
+          setTurnPhase('idle');
         }
+      } else {
+        setTurnPhase('idle');
       }
     },
-    [],
+    [showTurnTimingHud],
   );
 
   const fetchThinkStream = useCallback(
@@ -927,6 +946,7 @@ export default function App() {
       if (!allowed) return;
 
       processStartedAtRef.current = performance.now();
+      setTurnPhase('processing');
       setIsThinking(true);
       setStreamingReply('');
       setLiveTranscript('');
@@ -1010,12 +1030,16 @@ export default function App() {
         };
         setMessages((prev) => [...prev, errMsg]);
         if (speakerEnabledRef.current) {
+          setTurnPhase('speaking');
           setIsSpeaking(true);
           try {
             await playAudioRef.current(null, errText);
           } finally {
             setIsSpeaking(false);
+            setTurnPhase('idle');
           }
+        } else {
+          setTurnPhase('idle');
         }
       }
     },
@@ -1199,6 +1223,7 @@ export default function App() {
         if (meta.usedSpeculative && existingSpec?.seqId === meta.seqId) {
           speculativeTaskRef.current = null;
           processStartedAtRef.current = existingSpec.startedAt;
+          setTurnPhase('processing');
           setIsThinking(true);
           if (existingSpec.deltaText) {
             setStreamingReply(existingSpec.deltaText);
@@ -1240,6 +1265,7 @@ export default function App() {
 
           if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
             processStartedAtRef.current = null;
+            setTurnPhase('idle');
             setIsThinking(false);
             setStreamingReply('');
             setLiveTranscript('');
@@ -1276,6 +1302,7 @@ export default function App() {
           speculativeTaskRef.current = null;
         }
         processStartedAtRef.current = performance.now();
+        setTurnPhase('processing');
         setIsThinking(true);
         setStreamingReply('');
 
@@ -1359,6 +1386,7 @@ export default function App() {
         ).trim();
         if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
           processStartedAtRef.current = null;
+          setTurnPhase('idle');
           setIsThinking(false);
           setStreamingReply('');
           setLiveTranscript('');
@@ -1377,6 +1405,7 @@ export default function App() {
         });
       } catch (err) {
         processStartedAtRef.current = null;
+        setTurnPhase('idle');
         setIsThinking(false);
         setStreamingReply('');
         setLiveTranscript('');
@@ -1392,8 +1421,9 @@ export default function App() {
     ],
   );
 
-  // Derive Jhon visual activity state
+  // Derive Jhon visual activity state & strict turn-taking gate
   const [micActiveFlag, setMicActiveFlag] = useState(true);
+  const isTurnBusy = turnPhase !== 'idle' || isThinking || isSpeaking;
   const activityState: RobotActivityState = isSpeaking
     ? 'speaking'
     : isThinking
@@ -1408,6 +1438,7 @@ export default function App() {
     speakerEnabled,
     micReady,
     micStandby,
+    micPaused,
     autoStandbyEnabled,
     isHearingSpeech,
     isWaitingSpeechEnd,
@@ -1420,8 +1451,10 @@ export default function App() {
     toggleHighSensitivity,
     toggleSpeaker,
     playRobotAudio,
+    stopOutputAudio,
   } = useRobotVoice({
     activityState,
+    isTurnBusy,
     onSpeechCaptured: handleSpeechCaptured,
     onSpeechProgress: handleSpeechProgress,
     onSpeculativeStart: handleSpeculativeStart,
@@ -1429,9 +1462,10 @@ export default function App() {
   });
 
   const [sideMicNotice, setSideMicNotice] = useState<string | null>(
-    'Só fala ativado • Processamento em tempo real',
+    'Só fala ativado • Ordem organizada por turno',
   );
   const sideMicNoticeTimerRef = useRef<number | null>(null);
+  const prevMicPausedRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -1451,7 +1485,29 @@ export default function App() {
     }, 3800);
   }, []);
 
+  useEffect(() => {
+    if (
+      prevMicPausedRef.current &&
+      !micPaused &&
+      micEnabled &&
+      micReady &&
+      !micStandby &&
+      turnPhase === 'idle'
+    ) {
+      showSideNotice('Microfone reativado • Pode fazer sua próxima pergunta');
+    }
+    prevMicPausedRef.current = micPaused;
+  }, [micEnabled, micPaused, micReady, micStandby, showSideNotice, turnPhase]);
+
   const handleSideMicClick = useCallback(() => {
+    if (isSpeaking) {
+      stopOutputAudio();
+      setIsSpeaking(false);
+      setTurnPhase('idle');
+      wakeMic();
+      showSideNotice('Fala encerrada • Microfone reativado para nova pergunta');
+      return;
+    }
     if (!micEnabled || micStandby) {
       wakeMic();
       showSideNotice('Microfone reativado na aba • Só fala (3.2x)');
@@ -1466,16 +1522,30 @@ export default function App() {
     );
   }, [
     highSensitivity,
+    isSpeaking,
     micEnabled,
     micStandby,
     showSideNotice,
+    stopOutputAudio,
     toggleHighSensitivity,
     wakeMic,
   ]);
 
+  const handlePrimaryMicClick = useCallback(() => {
+    if (isSpeaking) {
+      stopOutputAudio();
+      setIsSpeaking(false);
+      setTurnPhase('idle');
+      wakeMic();
+      showSideNotice('Fala interrompida • Microfone pronto para nova pergunta');
+      return;
+    }
+    toggleMic();
+  }, [isSpeaking, showSideNotice, stopOutputAudio, toggleMic, wakeMic]);
+
   useEffect(() => {
-    setMicActiveFlag(micEnabled && micReady && !micStandby);
-  }, [micEnabled, micReady, micStandby]);
+    setMicActiveFlag(micEnabled && micReady && !micStandby && !micPaused);
+  }, [micEnabled, micPaused, micReady, micStandby]);
 
   useEffect(() => {
     speakerEnabledRef.current = speakerEnabled;
@@ -1743,9 +1813,11 @@ export default function App() {
             <span>{platformConfig.adminOwnerName}</span>
           </button>
 
-          {/* Live Real-Time Speech, Timers & Streaming Response HUD */}
+          {/* Live Real-Time Speech, Ordered Turn Status, Timers & Streaming Response HUD */}
           {isHearingSpeech ||
           isThinking ||
+          isSpeaking ||
+          turnPhase !== 'idle' ||
           liveTranscript ||
           streamingReply ||
           lastTurnTiming ? (
@@ -1774,9 +1846,17 @@ export default function App() {
                   </span>
                 )}
 
-                {isThinking ? (
+                {turnPhase === 'speaking' || isSpeaking ? (
+                  <span className="font-semibold text-amber-300">
+                    Falando resposta • Mic desligado
+                  </span>
+                ) : turnPhase === 'delivering' ? (
+                  <span className="font-semibold text-emerald-300">
+                    Tarefa entregue • Mic pausado
+                  </span>
+                ) : isThinking || turnPhase === 'processing' ? (
                   <span className="font-semibold text-sky-300">
-                    Processando: {(liveProcessMs / 1000).toFixed(2).replace('.', ',')}s
+                    Processando: {(liveProcessMs / 1000).toFixed(2).replace('.', ',')}s • Mic pausado
                   </span>
                 ) : lastTurnTiming ? (
                   <span className="font-semibold text-sky-200">
@@ -1813,16 +1893,18 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[240px] ${
+              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[250px] ${
                 !micEnabled
                   ? 'bg-[#070d1c]/90 border-white/15 text-slate-300'
-                  : micStandby
-                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.2)]'
-                    : highSensitivity
-                      ? isHearingSpeech
-                        ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
-                        : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
-                      : 'bg-[#070d1c]/90 border-sky-400/40 text-sky-100'
+                  : micPaused || isTurnBusy
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.22)]'
+                    : micStandby
+                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.2)]'
+                      : highSensitivity
+                        ? isHearingSpeech
+                          ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
+                          : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                        : 'bg-[#070d1c]/90 border-sky-400/40 text-sky-100'
               }`}
             >
               <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
@@ -1830,39 +1912,53 @@ export default function App() {
                   className={`w-2 h-2 rounded-full ${
                     !micEnabled
                       ? 'bg-slate-400'
-                      : micStandby
-                        ? 'bg-amber-400'
-                        : isHearingSpeech
-                          ? 'bg-emerald-300 animate-ping'
-                          : micReady
-                            ? 'bg-emerald-400 animate-pulse'
-                            : 'bg-amber-400 animate-pulse'
+                      : micPaused || isTurnBusy
+                        ? 'bg-amber-400 animate-pulse'
+                        : micStandby
+                          ? 'bg-amber-400'
+                          : isHearingSpeech
+                            ? 'bg-emerald-300 animate-ping'
+                            : micReady
+                              ? 'bg-emerald-400 animate-pulse'
+                              : 'bg-amber-400 animate-pulse'
                   }`}
                 />
                 <span>
                   {!micEnabled
                     ? 'Microfone desativado'
-                    : micStandby
-                      ? 'Em repouso (sem conflito)'
-                      : highSensitivity
-                        ? 'Só fala ativado'
-                        : 'Modo padrão'}
+                    : turnPhase === 'speaking' || isSpeaking
+                      ? 'Mic desligado (Jhon falando)'
+                      : turnPhase === 'delivering'
+                        ? 'Mic pausado (Entregando tarefa)'
+                        : micPaused || isTurnBusy
+                          ? 'Mic pausado (Processando)'
+                          : micStandby
+                            ? 'Em repouso (sem conflito)'
+                            : highSensitivity
+                              ? 'Só fala ativado'
+                              : 'Modo padrão'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
-                {isHearingSpeech
-                  ? isWaitingSpeechEnd
-                    ? 'Aguardando você terminar de falar...'
-                    : 'Observando com atenção... pode falar tudo'
-                  : sideMicNotice
-                    ? sideMicNotice
-                    : !micEnabled
-                      ? 'Liberado p/ outros apps • Toque em Ativar'
-                      : micStandby
-                        ? 'Mic liberado p/ outros apps • Toque, volte ou mexa p/ ativar'
-                        : micReady
-                          ? 'Ativo na aba • Escuta completa até você terminar'
-                          : 'Toque para permitir áudio'}
+                {!micEnabled
+                  ? 'Liberado p/ outros apps • Toque em Ativar'
+                  : turnPhase === 'speaking' || isSpeaking
+                    ? 'O microfone será reativado automaticamente após o fim da fala'
+                    : turnPhase === 'delivering'
+                      ? 'Resposta e tarefa entregues • Preparando fala...'
+                      : micPaused || isTurnBusy
+                        ? 'Processando sua pergunta em ordem organizada...'
+                        : isHearingSpeech
+                          ? isWaitingSpeechEnd
+                            ? 'Aguardando você terminar de falar...'
+                            : 'Observando com atenção... pode falar tudo'
+                          : sideMicNotice
+                            ? sideMicNotice
+                            : micStandby
+                              ? 'Mic liberado p/ outros apps • Toque, volte ou mexa p/ ativar'
+                              : micReady
+                                ? 'Pronto na fila • Escuta organizada por turno'
+                                : 'Toque para permitir áudio'}
               </p>
               <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
                 {isHearingSpeech ? (
@@ -1918,21 +2014,23 @@ export default function App() {
             <button
               type="button"
               onClick={handleSideMicClick}
-              aria-pressed={micEnabled && !micStandby && highSensitivity}
+              aria-pressed={micEnabled && !micStandby && !micPaused && highSensitivity}
               aria-label={
                 !micEnabled
                   ? 'Ativar microfone manualmente'
-                  : micStandby
-                    ? 'Microfone em repouso sem conflito — toque para reativar'
-                    : highSensitivity
-                      ? 'Microfone só fala ativado com alta sensibilidade'
-                      : 'Ativar microfone só fala com alta sensibilidade'
+                  : micPaused || isTurnBusy
+                    ? 'Microfone pausado durante resposta'
+                    : micStandby
+                      ? 'Microfone em repouso sem conflito — toque para reativar'
+                      : highSensitivity
+                        ? 'Microfone só fala ativado com alta sensibilidade'
+                        : 'Ativar microfone só fala com alta sensibilidade'
               }
-              title="Só fala ativado — libera automaticamente ao sair da aba ou após 25s de silêncio"
+              title="Só fala ativado — pausa durante processamento/fala e reativa automaticamente após responder"
               className={`relative w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
                 !micEnabled
                   ? 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
-                  : micStandby
+                  : micPaused || isTurnBusy || micStandby
                     ? 'bg-[#070d1c]/90 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_20px_rgba(251,191,36,0.28)]'
                     : highSensitivity
                       ? isHearingSpeech
@@ -1941,7 +2039,7 @@ export default function App() {
                       : 'bg-[#070d1c]/88 border-sky-400/45 text-sky-300 hover:text-white hover:border-emerald-400/45'
               }`}
             >
-              {micEnabled ? (
+              {micEnabled && !micPaused && !isTurnBusy ? (
                 <Mic className="w-6 h-6" aria-hidden="true" />
               ) : (
                 <MicOff className="w-6 h-6" aria-hidden="true" />
@@ -1950,7 +2048,7 @@ export default function App() {
                 className={`w-3.5 h-3.5 absolute -bottom-0.5 -right-0.5 rounded-full p-0.5 ${
                   !micEnabled
                     ? 'bg-slate-700 text-slate-300'
-                    : micStandby
+                    : micPaused || isTurnBusy || micStandby
                       ? 'bg-amber-400 text-slate-950'
                       : highSensitivity
                         ? 'bg-emerald-500 text-slate-950'
@@ -1974,20 +2072,22 @@ export default function App() {
           <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3.5">
             <button
               type="button"
-              onClick={toggleMic}
-              aria-pressed={micEnabled && !micStandby}
+              onClick={handlePrimaryMicClick}
+              aria-pressed={micEnabled && !micStandby && !micPaused}
               aria-label={
                 !micEnabled
                   ? 'Ativar microfone manualmente'
-                  : micStandby
-                    ? 'Reativar microfone'
-                    : micReady
-                      ? 'Desativar microfone manualmente'
-                      : 'Permitir e ativar microfone'
+                  : micPaused || isTurnBusy
+                    ? 'Microfone pausado durante resposta'
+                    : micStandby
+                      ? 'Reativar microfone'
+                      : micReady
+                        ? 'Desativar microfone manualmente'
+                        : 'Permitir e ativar microfone'
               }
               className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 micEnabled
-                  ? micStandby
+                  ? micPaused || isTurnBusy || micStandby
                     ? 'bg-[#070d1c]/88 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
                     : isHearingSpeech
                       ? 'bg-sky-400/28 border-sky-300 text-white scale-105 shadow-[0_0_28px_rgba(56,189,248,0.65)]'
@@ -1997,7 +2097,7 @@ export default function App() {
                   : 'bg-[#070d1c]/85 border-white/15 text-slate-400 hover:text-slate-200 hover:border-white/30'
               }`}
             >
-              {micEnabled && !micStandby ? (
+              {micEnabled && !micStandby && !micPaused && !isTurnBusy ? (
                 <Mic className="w-6 h-6" aria-hidden="true" />
               ) : (
                 <MicOff className="w-6 h-6" aria-hidden="true" />
