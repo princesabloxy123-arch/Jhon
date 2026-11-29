@@ -46,6 +46,12 @@ export interface ThinkResult {
     | 'open_photos'
     | null;
   activeRouter?: string;
+  timings?: {
+    transcribeMs?: number;
+    mindMs: number;
+    ttsMs?: number;
+    totalMs: number;
+  };
 }
 
 export type ThinkStreamEvent =
@@ -341,7 +347,7 @@ async function synthesizeSpeechWav(
             role: 'user',
             parts: [
               {
-                text: cleanText.slice(0, 480),
+                text: cleanText.slice(0, 260),
                 speechMetadata: {
                   style:
                     'Fale exclusivamente em português do Brasil (pt-BR), com voz masculina clara, firme, dicção bem articulada, volume alto e ritmo ágil.',
@@ -374,11 +380,11 @@ async function synthesizeSpeechWav(
     return null;
   };
 
-  // Cap TTS latency so full voice turn responds immediately; browser speaks pt-BR if TTS exceeds cap
+  // Cap TTS latency at 700ms so response speaks ultra-fast via native pt-BR fallback if exceeded
   return Promise.race([
     generateTts(),
     new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 1100);
+      setTimeout(() => resolve(null), 700);
     }),
   ]);
 }
@@ -423,10 +429,12 @@ export async function runRobotMindStream(
   params: RunRobotMindParams,
   onEvent?: (event: ThinkStreamEvent) => void,
 ): Promise<ThinkResult> {
+  const startedAt = Date.now();
   const ai = getGeminiClient();
   let effectiveMessage = (params.message ?? '').trim();
   const partialHint = (params.partialTranscript ?? '').trim();
   let capturedTranscript: string | undefined;
+  let transcribeMs: number | undefined;
   let parallelTranscriptPromise: Promise<string> | null = null;
 
   const safeAudioMime =
@@ -435,35 +443,20 @@ export async function runRobotMindStream(
       : 'audio/webm';
 
   if (!effectiveMessage && params.audioBase64) {
+    const tStart = Date.now();
+    // Always run transcription in parallel without blocking Mind generation!
     parallelTranscriptPromise = transcribeAudioBuffer(
       params.audioBase64,
       safeAudioMime,
     ).then((t) => {
+      transcribeMs = Date.now() - tStart;
       const clean = t.trim();
       capturedTranscript = clean;
       onEvent?.({ type: 'transcript', text: clean });
       return clean;
     });
-
-    if (partialHint.length >= 3) {
-      // We already have live speech text from progressive capture — start Mind & Transcription in PARALLEL!
+    if (partialHint.length >= 2) {
       effectiveMessage = partialHint;
-    } else {
-      const transcript = await parallelTranscriptPromise;
-      if (!transcript) {
-        const emptyResult: ThinkResult = {
-          transcript: '',
-          replyText: '',
-          audioBase64: null,
-          workspaceArtifact: null,
-          citySearchResult: null,
-          links: [],
-          action: null,
-        };
-        onEvent?.({ type: 'done', result: emptyResult });
-        return emptyResult;
-      }
-      effectiveMessage = transcript;
     }
   }
 
@@ -482,12 +475,12 @@ export async function runRobotMindStream(
       : ''
   }`;
 
-  const contents: Content[] = params.history.slice(-10).map((turn) => ({
+  const contents: Content[] = params.history.slice(-6).map((turn) => ({
     role: turn.role === 'user' ? 'user' : 'model',
-    parts: [{ text: turn.text.slice(0, 2000) }],
+    parts: [{ text: turn.text.slice(0, 800) }],
   }));
 
-  if (params.audioBase64 && !params.message && partialHint.length >= 3) {
+  if (params.audioBase64 && !params.message) {
     contents.push({
       role: 'user',
       parts: [
@@ -498,7 +491,9 @@ export async function runRobotMindStream(
           },
         },
         {
-          text: `[Responda sempre em Português do Brasil]\nOuça o áudio completo abaixo com atenção (prévia falada: "${partialHint}") e execute ou responda o mais rápido possível.`,
+          text: partialHint
+            ? `[Responda sempre em Português do Brasil]\nOuça o áudio completo abaixo com atenção (prévia: "${partialHint}"). Se houver apenas silêncio sem fala, responda apenas [SILENCIO]. Caso contrário responda ou execute a tarefa o mais rápido possível.`
+            : `[Responda sempre em Português do Brasil]\nOuça o áudio abaixo com atenção. Se houver apenas silêncio sem fala, responda apenas [SILENCIO]. Caso contrário responda ou execute a tarefa o mais rápido possível.`,
         },
       ],
     });
@@ -523,8 +518,12 @@ export async function runRobotMindStream(
     openGpsTabDeclaration,
   ];
 
-  const enableSearch = needsWebSearch(effectiveMessage);
-  const useBuilderFirst = needsHeavyBuilder(effectiveMessage);
+  const enableSearch = effectiveMessage
+    ? needsWebSearch(effectiveMessage)
+    : true;
+  const useBuilderFirst = effectiveMessage
+    ? needsHeavyBuilder(effectiveMessage)
+    : false;
   const orderedRouters = useBuilderFirst
     ? (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const)
     : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
@@ -656,9 +655,10 @@ export async function runRobotMindStream(
   if (
     params.audioBase64 &&
     !params.message &&
-    capturedTranscript === '' &&
-    !streamedReply.trim() &&
-    collectedCalls.length === 0
+    (streamedReply.trim() === '[SILENCIO]' ||
+      (capturedTranscript === '' &&
+        (!streamedReply.trim() || streamedReply.includes('[SILENCIO]')) &&
+        collectedCalls.length === 0))
   ) {
     const emptyResult: ThinkResult = {
       transcript: '',
@@ -668,16 +668,21 @@ export async function runRobotMindStream(
       citySearchResult: null,
       links: [],
       action: null,
+      timings: {
+        transcribeMs,
+        mindMs: Date.now() - startedAt,
+        totalMs: Date.now() - startedAt,
+      },
     };
     onEvent?.({ type: 'done', result: emptyResult });
     return emptyResult;
   }
 
-  const finalUserText = capturedTranscript || effectiveMessage;
+  const finalUserText = capturedTranscript || effectiveMessage || 'Comando de voz';
   let workspaceArtifact: WorkspacePayload | null = null;
   let citySearchResult: CitySearchResult | null = null;
   let action: ThinkResult['action'] = null;
-  let replyText = streamedReply.trim();
+  let replyText = streamedReply.replace(/\[SILENCIO\]/g, '').trim();
 
   if (collectedCalls.length > 0) {
     for (const call of collectedCalls) {
@@ -774,6 +779,7 @@ export async function runRobotMindStream(
                   : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
+  const mindMs = Date.now() - startedAt;
   const baseResult: ThinkResult = {
     ...(capturedTranscript !== undefined
       ? { transcript: capturedTranscript }
@@ -785,18 +791,32 @@ export async function runRobotMindStream(
     links: collectedLinks,
     action,
     activeRouter: selectedRouter,
+    timings: {
+      transcribeMs,
+      mindMs,
+      totalMs: mindMs,
+    },
   };
 
   // Emit instant preview BEFORE waiting for TTS audio synthesis!
   onEvent?.({ type: 'preview', result: baseResult });
 
+  const ttsStart = Date.now();
   const audioBase64 = params.speak
     ? await synthesizeSpeechWav(ai, replyText)
     : null;
+  const ttsMs = params.speak ? Date.now() - ttsStart : 0;
+  const totalMs = Date.now() - startedAt;
 
   const finalResult: ThinkResult = {
     ...baseResult,
     audioBase64,
+    timings: {
+      transcribeMs,
+      mindMs,
+      ttsMs,
+      totalMs,
+    },
   };
 
   onEvent?.({ type: 'done', result: finalResult });

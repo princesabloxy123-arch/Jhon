@@ -655,14 +655,25 @@ export function WorkspaceDrawer({
               const latestUserMsg = [...messages]
                 .reverse()
                 .find((m) => m.role === 'user');
+              const formatSec = (ms?: number) =>
+                typeof ms === 'number' && ms > 0
+                  ? `${(ms / 1000).toFixed(2).replace('.', ',')}s`
+                  : null;
+              const qTime = formatSec(latestUserMsg?.durationMs);
+              const rTime = formatSec(latestRobotMsg?.durationMs);
               return (
                 <div className="rounded-2xl border border-sky-400/35 bg-gradient-to-br from-[#0b152b] to-[#070c18] p-4 space-y-3 shadow-lg">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-200">
                         Resposta de {platformConfig.robotName}
                       </h3>
+                      {rTime && (
+                        <span className="px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/35 text-[11px] font-medium text-sky-200">
+                          Processado em {rTime}
+                        </span>
+                      )}
                     </div>
                     {latestRobotMsg && (
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -706,9 +717,16 @@ export function WorkspaceDrawer({
                   </div>
 
                   {latestUserMsg && (
-                    <div className="rounded-xl bg-white/4 border border-white/8 px-3 py-2 text-xs text-slate-300">
-                      <span className="text-slate-400 font-medium">Você perguntou: </span>
-                      {latestUserMsg.text}
+                    <div className="rounded-xl bg-white/4 border border-white/8 px-3 py-2 text-xs text-slate-300 flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <span className="text-slate-400 font-medium">Você perguntou: </span>
+                        {latestUserMsg.text}
+                      </div>
+                      {qTime && (
+                        <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-medium text-emerald-200 shrink-0">
+                          Pergunta: {qTime}
+                        </span>
+                      )}
                     </div>
                   )}
 
@@ -747,21 +765,42 @@ export function WorkspaceDrawer({
                   Histórico da Conversa ({messages.length})
                 </h4>
                 <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
-                  {[...messages].reverse().map((msg) => (
-                    <div
-                      key={msg.id}
-                      className={`rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed border ${
-                        msg.role === 'user'
-                          ? 'bg-white/5 border-white/10 text-slate-200'
-                          : 'bg-sky-500/10 border-sky-400/20 text-sky-100'
-                      }`}
-                    >
-                      <span className="block text-[11px] text-slate-400 mb-0.5">
-                        {msg.role === 'user' ? 'Você' : platformConfig.robotName}
-                      </span>
-                      <p className="whitespace-pre-wrap">{msg.text}</p>
-                    </div>
-                  ))}
+                  {[...messages].reverse().map((msg) => {
+                    const durLabel =
+                      typeof msg.durationMs === 'number' && msg.durationMs > 0
+                        ? `${(msg.durationMs / 1000).toFixed(2).replace('.', ',')}s`
+                        : null;
+                    return (
+                      <div
+                        key={msg.id}
+                        className={`rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed border ${
+                          msg.role === 'user'
+                            ? 'bg-white/5 border-white/10 text-slate-200'
+                            : 'bg-sky-500/10 border-sky-400/20 text-sky-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 mb-0.5">
+                          <span>
+                            {msg.role === 'user' ? 'Você' : platformConfig.robotName}
+                          </span>
+                          {durLabel && (
+                            <span
+                              className={
+                                msg.role === 'user'
+                                  ? 'text-emerald-300'
+                                  : 'text-sky-300'
+                              }
+                            >
+                              {msg.role === 'user'
+                                ? `Duração da pergunta: ${durLabel}`
+                                : `Respondido em ${durLabel}`}
+                            </span>
+                          )}
+                        </div>
+                        <p className="whitespace-pre-wrap">{msg.text}</p>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             )}

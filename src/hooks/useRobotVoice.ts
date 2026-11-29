@@ -4,6 +4,7 @@ import type { RobotActivityState } from '../types/hologram';
 export interface SpeechCaptureMeta {
   seqId: number;
   usedSpeculative: boolean;
+  speechDurationMs: number;
 }
 
 interface UseRobotVoiceOptions {
@@ -22,6 +23,7 @@ interface UseRobotVoiceOptions {
     audioBase64: string,
     mimeType: string,
     seqId: number,
+    speechDurationMs: number,
   ) => void;
   onSpeculativeCancel?: (seqId: number) => void;
 }
@@ -30,11 +32,11 @@ const MIN_SPEECH_START_RMS = 0.0065;
 const MIN_SPEECH_CONTINUE_RMS = 0.0032;
 const BOOST_SPEECH_START_RMS = 0.0022;
 const BOOST_SPEECH_CONTINUE_RMS = 0.0011;
-const SILENCE_HANGOVER_MS = 1650;
-const SPECULATIVE_START_MS = 520;
-const PROGRESS_INTERVAL_MS = 1350;
-const PAUSE_INDICATOR_MS = 400;
-const MIN_UTTERANCE_MS = 320;
+const SILENCE_HANGOVER_MS = 1150;
+const SPECULATIVE_START_MS = 400;
+const PROGRESS_INTERVAL_MS = 950;
+const PAUSE_INDICATOR_MS = 350;
+const MIN_UTTERANCE_MS = 280;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -116,6 +118,7 @@ export function useRobotVoice({
   >(null);
   const [isHearingSpeech, setIsHearingSpeech] = useState(false);
   const [isWaitingSpeechEnd, setIsWaitingSpeechEnd] = useState(false);
+  const [liveSpeechDurationMs, setLiveSpeechDurationMs] = useState(0);
 
   const audioLevelRef = useRef<number>(0);
   const micEnabledRef = useRef<boolean>(true);
@@ -363,6 +366,7 @@ export function useRobotVoice({
       let recordStartedAt = 0;
       let lastSpeechAt = 0;
       let lastProgressAt = 0;
+      let lastDurationUiAt = 0;
       let lastProgressChunkCount = 0;
       let speculativeTriggered = false;
       let currentUtteranceSeq = 0;
@@ -375,11 +379,17 @@ export function useRobotVoice({
         const snapshot = new Blob(chunks.slice(), { type: currentMimeType });
         if (snapshot.size < 800) return;
         const seqId = currentUtteranceSeq;
+        const speechDur = Math.max(250, Math.round(lastSpeechAt - recordStartedAt));
         void blobToBase64(snapshot)
           .then((b64) => {
             if (!isRecording || currentUtteranceSeq !== seqId) return;
             if (kind === 'speculative') {
-              onSpeculativeStartRef.current?.(b64, currentMimeType, seqId);
+              onSpeculativeStartRef.current?.(
+                b64,
+                currentMimeType,
+                seqId,
+                speechDur,
+              );
             } else {
               onSpeechProgressRef.current?.(b64, currentMimeType, seqId);
             }
@@ -411,6 +421,10 @@ export function useRobotVoice({
           };
           recorder.onstop = async () => {
             const duration = performance.now() - recordStartedAt;
+            const speechDurationMs = Math.max(
+              250,
+              Math.round(lastSpeechAt - recordStartedAt),
+            );
             const recordedChunks = chunks;
             const usedSpeculative = speculativeTriggered;
             chunks = [];
@@ -419,6 +433,7 @@ export function useRobotVoice({
             recorderRef.current = null;
             setIsHearingSpeech(false);
             setIsWaitingSpeechEnd(false);
+            setLiveSpeechDurationMs(0);
 
             const shouldSuppress = suppressCaptureRef.current;
             suppressCaptureRef.current = false;
@@ -448,6 +463,7 @@ export function useRobotVoice({
               await onSpeechCapturedRef.current(b64, actualMime, {
                 seqId,
                 usedSpeculative,
+                speechDurationMs,
               });
             } catch (err) {
               console.error('Speech capture error:', err);
@@ -460,7 +476,9 @@ export function useRobotVoice({
           recordStartedAt = performance.now();
           lastSpeechAt = recordStartedAt;
           lastProgressAt = recordStartedAt;
+          lastDurationUiAt = recordStartedAt;
           setIsHearingSpeech(true);
+          setLiveSpeechDurationMs(0);
         } catch (err) {
           console.error('MediaRecorder start error:', err);
         }
@@ -513,6 +531,10 @@ export function useRobotVoice({
             }
           } else {
             lastMicActivityRef.current = now;
+            if (now - lastDurationUiAt >= 90) {
+              lastDurationUiAt = now;
+              setLiveSpeechDurationMs(Math.max(0, Math.round(now - recordStartedAt)));
+            }
             const boosted = highSensitivityRef.current;
             const continueThreshold = Math.max(
               boosted ? BOOST_SPEECH_CONTINUE_RMS : MIN_SPEECH_CONTINUE_RMS,
@@ -1021,6 +1043,7 @@ export function useRobotVoice({
     micPermissionGranted,
     isHearingSpeech,
     isWaitingSpeechEnd,
+    liveSpeechDurationMs,
     audioLevelRef,
     toggleMic,
     wakeMic,

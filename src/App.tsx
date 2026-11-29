@@ -598,10 +598,19 @@ export default function App() {
 
   const [liveTranscript, setLiveTranscript] = useState('');
   const [streamingReply, setStreamingReply] = useState('');
+  const [liveProcessMs, setLiveProcessMs] = useState(0);
+  const [lastTurnTiming, setLastTurnTiming] = useState<{
+    questionMs: number | null;
+    responseMs: number;
+  } | null>(null);
+  const lastTurnTimingTimerRef = useRef<number | null>(null);
+  const processStartedAtRef = useRef<number | null>(null);
   const liveTranscriptRef = useRef('');
   const progressAbortRef = useRef<AbortController | null>(null);
   const speculativeTaskRef = useRef<{
     seqId: number;
+    startedAt: number;
+    speechDurationMs: number;
     controller: AbortController;
     previewResult: ThinkApiResponse | null;
     doneResult: ThinkApiResponse | null;
@@ -613,11 +622,55 @@ export default function App() {
     }>;
   } | null>(null);
 
+  useEffect(() => {
+    if (!isThinking) {
+      setLiveProcessMs(0);
+      return;
+    }
+    if (!processStartedAtRef.current) {
+      processStartedAtRef.current = performance.now();
+    }
+    const id = window.setInterval(() => {
+      if (processStartedAtRef.current) {
+        setLiveProcessMs(
+          Math.max(0, Math.round(performance.now() - processStartedAtRef.current)),
+        );
+      }
+    }, 80);
+    return () => window.clearInterval(id);
+  }, [isThinking]);
+
+  useEffect(() => {
+    return () => {
+      if (lastTurnTimingTimerRef.current) {
+        window.clearTimeout(lastTurnTimingTimerRef.current);
+      }
+    };
+  }, []);
+
+  const showTurnTimingHud = useCallback(
+    (questionMs: number | null, responseMs: number) => {
+      setLastTurnTiming({ questionMs, responseMs });
+      if (lastTurnTimingTimerRef.current) {
+        window.clearTimeout(lastTurnTimingTimerRef.current);
+      }
+      lastTurnTimingTimerRef.current = window.setTimeout(() => {
+        setLastTurnTiming(null);
+      }, 7000);
+    },
+    [],
+  );
+
   const applyThinkResponse = useCallback(
     async (
       data: ThinkApiResponse,
       activeUid: string | null,
-      options?: { skipAudio?: boolean; skipVisualApply?: boolean },
+      options?: {
+        skipAudio?: boolean;
+        skipVisualApply?: boolean;
+        processingMs?: number;
+        questionMs?: number | null;
+      },
     ) => {
       const replyText =
         data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
@@ -719,12 +772,20 @@ export default function App() {
           handledTab = true;
         }
 
+        const computedProcessMs =
+          typeof options?.processingMs === 'number'
+            ? options.processingMs
+            : processStartedAtRef.current
+              ? Math.max(50, Math.round(performance.now() - processStartedAtRef.current))
+              : undefined;
+
         const robotMsg: ConversationMessage = {
           id: generateSafeId('r'),
           role: 'robot',
           text: replyText,
           hasArtifact: Boolean(savedArtifact),
           artifactId: savedArtifact?.id,
+          durationMs: computedProcessMs,
           createdAtMs: Date.now(),
         };
 
@@ -735,7 +796,12 @@ export default function App() {
           );
         }
 
+        if (typeof computedProcessMs === 'number') {
+          showTurnTimingHud(options?.questionMs ?? null, computedProcessMs);
+        }
+
         // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
+        processStartedAtRef.current = null;
         setIsThinking(false);
         setStreamingReply('');
         if (!handledTab) {
@@ -860,6 +926,7 @@ export default function App() {
       const allowed = await consumeSearchQuota();
       if (!allowed) return;
 
+      processStartedAtRef.current = performance.now();
       setIsThinking(true);
       setStreamingReply('');
       setLiveTranscript('');
@@ -892,6 +959,7 @@ export default function App() {
         }));
 
         let appliedPreview = false;
+        let previewElapsedMs: number | undefined;
         const { doneResult } = await fetchThinkStream(
           {
             message: cleanText,
@@ -908,15 +976,25 @@ export default function App() {
             onDelta: (delta) => setStreamingReply((prev) => prev + delta),
             onPreview: async (preview) => {
               appliedPreview = true;
-              await applyThinkResponse(preview, activeUid, { skipAudio: true });
+              previewElapsedMs = processStartedAtRef.current
+                ? Math.max(50, Math.round(performance.now() - processStartedAtRef.current))
+                : undefined;
+              await applyThinkResponse(preview, activeUid, {
+                skipAudio: true,
+                processingMs: previewElapsedMs,
+                questionMs: null,
+              });
             },
           },
         );
 
         await applyThinkResponse(doneResult, activeUid, {
           skipVisualApply: appliedPreview,
+          processingMs: previewElapsedMs,
+          questionMs: null,
         });
       } catch (err) {
+        processStartedAtRef.current = null;
         setIsThinking(false);
         setStreamingReply('');
         const errText =
@@ -990,7 +1068,12 @@ export default function App() {
   }, []);
 
   const handleSpeculativeStart = useCallback(
-    (audioBase64: string, mimeType: string, seqId: number) => {
+    (
+      audioBase64: string,
+      mimeType: string,
+      seqId: number,
+      speechDurationMs: number,
+    ) => {
       if (
         platformUserRef.current?.isBlocked &&
         !adminUnlockedRef.current &&
@@ -1010,13 +1093,15 @@ export default function App() {
       }
 
       const controller = new AbortController();
-      const historyPayload = messagesRef.current.slice(-10).map((m) => ({
+      const historyPayload = messagesRef.current.slice(-6).map((m) => ({
         role: m.role,
         text: m.text,
       }));
 
       const entry: NonNullable<typeof speculativeTaskRef.current> = {
         seqId,
+        startedAt: performance.now(),
+        speechDurationMs,
         controller,
         previewResult: null,
         doneResult: null,
@@ -1105,7 +1190,6 @@ export default function App() {
         }
       }
 
-      setIsThinking(true);
       const activeUid = isAuthorizedUser(userRef.current)
         ? userRef.current.uid
         : null;
@@ -1114,6 +1198,8 @@ export default function App() {
         const existingSpec = speculativeTaskRef.current;
         if (meta.usedSpeculative && existingSpec?.seqId === meta.seqId) {
           speculativeTaskRef.current = null;
+          processStartedAtRef.current = existingSpec.startedAt;
+          setIsThinking(true);
           if (existingSpec.deltaText) {
             setStreamingReply(existingSpec.deltaText);
           }
@@ -1129,6 +1215,7 @@ export default function App() {
               role: 'user',
               text: clean,
               hasArtifact: false,
+              durationMs: meta.speechDurationMs,
               createdAtMs: Date.now(),
             };
             setMessages((prev) => [...prev, userMsg]);
@@ -1140,6 +1227,10 @@ export default function App() {
           };
 
           const { previewResult, doneResult } = await existingSpec.promise;
+          const previewProcessMs = Math.max(
+            60,
+            Math.round(performance.now() - existingSpec.startedAt),
+          );
           const finalTranscript = (
             doneResult.transcript ??
             previewResult?.transcript ??
@@ -1148,6 +1239,7 @@ export default function App() {
           ).trim();
 
           if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
+            processStartedAtRef.current = null;
             setIsThinking(false);
             setStreamingReply('');
             setLiveTranscript('');
@@ -1162,12 +1254,19 @@ export default function App() {
           if (previewResult) {
             await applyThinkResponse(previewResult, activeUid, {
               skipAudio: true,
+              processingMs: previewProcessMs,
+              questionMs: meta.speechDurationMs,
             });
             await applyThinkResponse(doneResult, activeUid, {
               skipVisualApply: true,
+              processingMs: previewProcessMs,
+              questionMs: meta.speechDurationMs,
             });
           } else {
-            await applyThinkResponse(doneResult, activeUid);
+            await applyThinkResponse(doneResult, activeUid, {
+              processingMs: previewProcessMs,
+              questionMs: meta.speechDurationMs,
+            });
           }
           return;
         }
@@ -1176,15 +1275,18 @@ export default function App() {
           existingSpec.controller.abort();
           speculativeTaskRef.current = null;
         }
+        processStartedAtRef.current = performance.now();
+        setIsThinking(true);
         setStreamingReply('');
 
-        const historyPayload = messagesRef.current.slice(-10).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-6).map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
         let userTurnSaved = false;
         let appliedPreview = false;
+        let previewElapsedMs: number | undefined;
         const commitUserTranscript = (rawTranscript: string) => {
           const clean = rawTranscript.trim();
           if (!clean || userTurnSaved) return;
@@ -1195,6 +1297,7 @@ export default function App() {
             role: 'user',
             text: clean,
             hasArtifact: false,
+            durationMs: meta.speechDurationMs,
             createdAtMs: Date.now(),
           };
           setMessages((prev) => [...prev, userMsg]);
@@ -1235,8 +1338,16 @@ export default function App() {
               if (t) commitUserTranscript(t);
               if (t || (preview.replyText ?? '').trim()) {
                 appliedPreview = true;
+                previewElapsedMs = processStartedAtRef.current
+                  ? Math.max(
+                      60,
+                      Math.round(performance.now() - processStartedAtRef.current),
+                    )
+                  : undefined;
                 await applyThinkResponse(preview, activeUid, {
                   skipAudio: true,
+                  processingMs: previewElapsedMs,
+                  questionMs: meta.speechDurationMs,
                 });
               }
             },
@@ -1247,6 +1358,7 @@ export default function App() {
           doneResult.transcript ?? liveTranscriptRef.current
         ).trim();
         if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
+          processStartedAtRef.current = null;
           setIsThinking(false);
           setStreamingReply('');
           setLiveTranscript('');
@@ -1260,8 +1372,11 @@ export default function App() {
 
         await applyThinkResponse(doneResult, activeUid, {
           skipVisualApply: appliedPreview,
+          processingMs: previewElapsedMs,
+          questionMs: meta.speechDurationMs,
         });
       } catch (err) {
+        processStartedAtRef.current = null;
         setIsThinking(false);
         setStreamingReply('');
         setLiveTranscript('');
@@ -1296,6 +1411,7 @@ export default function App() {
     autoStandbyEnabled,
     isHearingSpeech,
     isWaitingSpeechEnd,
+    liveSpeechDurationMs,
     audioLevelRef,
     toggleMic,
     wakeMic,
@@ -1627,16 +1743,54 @@ export default function App() {
             <span>{platformConfig.adminOwnerName}</span>
           </button>
 
-          {/* Live Real-Time Speech & Streaming Response HUD */}
-          {(liveTranscript || streamingReply) &&
-          (isHearingSpeech || isThinking) ? (
+          {/* Live Real-Time Speech, Timers & Streaming Response HUD */}
+          {isHearingSpeech ||
+          isThinking ||
+          liveTranscript ||
+          streamingReply ||
+          lastTurnTiming ? (
             <div
               role="status"
               aria-live="polite"
-              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2.5 rounded-2xl bg-[#070d1c]/88 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.24)] text-left pointer-events-none"
+              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2.5 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.24)] text-left pointer-events-none"
             >
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                {isHearingSpeech ? (
+                  <span className="font-semibold text-emerald-300">
+                    Pergunta:{' '}
+                    {(liveSpeechDurationMs / 1000).toFixed(1).replace('.', ',')}s
+                  </span>
+                ) : lastTurnTiming?.questionMs ? (
+                  <span className="font-semibold text-emerald-300">
+                    Pergunta:{' '}
+                    {(lastTurnTiming.questionMs / 1000)
+                      .toFixed(2)
+                      .replace('.', ',')}
+                    s
+                  </span>
+                ) : (
+                  <span className="font-semibold text-sky-300">
+                    {platformConfig.robotName} Tempo Real
+                  </span>
+                )}
+
+                {isThinking ? (
+                  <span className="font-semibold text-sky-300">
+                    Processando: {(liveProcessMs / 1000).toFixed(2).replace('.', ',')}s
+                  </span>
+                ) : lastTurnTiming ? (
+                  <span className="font-semibold text-sky-200">
+                    Resposta em{' '}
+                    {(lastTurnTiming.responseMs / 1000)
+                      .toFixed(2)
+                      .replace('.', ',')}
+                    s
+                  </span>
+                ) : null}
+              </div>
+
               {liveTranscript ? (
-                <p className="text-[11px] text-emerald-200 leading-snug line-clamp-2">
+                <p className="text-[11px] text-emerald-200 mt-1 leading-snug line-clamp-2">
                   <span className="font-semibold text-emerald-300">
                     Tempo real:{' '}
                   </span>

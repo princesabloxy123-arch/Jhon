@@ -125,6 +125,7 @@ export interface ConversationMessage {
   text: string;
   hasArtifact: boolean;
   artifactId?: string;
+  durationMs?: number;
   createdAtMs: number;
 }
 
