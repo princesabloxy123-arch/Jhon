@@ -17,6 +17,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  AudioLines,
   ImagePlus,
   Mic,
   MicOff,
@@ -750,17 +751,48 @@ export default function App() {
 
   const {
     micEnabled,
+    highSensitivity,
     speakerEnabled,
     micReady,
     isHearingSpeech,
     audioLevelRef,
     toggleMic,
+    toggleHighSensitivity,
     toggleSpeaker,
     playRobotAudio,
   } = useRobotVoice({
     activityState,
     onSpeechCaptured: handleSpeechCaptured,
   });
+
+  const [sideMicNotice, setSideMicNotice] = useState<string | null>(
+    'Só fala ativado • Sensibilidade ampliada',
+  );
+  const sideMicNoticeTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (sideMicNoticeTimerRef.current) {
+        window.clearTimeout(sideMicNoticeTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSideMicClick = useCallback(() => {
+    const nextBoost = !micEnabled || !highSensitivity;
+    toggleHighSensitivity();
+    setSideMicNotice(
+      nextBoost
+        ? 'Só fala ativado • Sensibilidade aumentada (3.2x)'
+        : 'Sensibilidade padrão do microfone',
+    );
+    if (sideMicNoticeTimerRef.current) {
+      window.clearTimeout(sideMicNoticeTimerRef.current);
+    }
+    sideMicNoticeTimerRef.current = window.setTimeout(() => {
+      setSideMicNotice(null);
+    }, 4000);
+  }, [micEnabled, highSensitivity, toggleHighSensitivity]);
 
   useEffect(() => {
     setMicActiveFlag(micEnabled && micReady);
@@ -1027,6 +1059,82 @@ export default function App() {
             <Shield className="w-4 h-4 text-sky-300" aria-hidden="true" />
             <span>{platformConfig.adminOwnerName}</span>
           </button>
+
+          {/* Side High-Sensitivity Voice Microphone Beside Robot ("Só fala ativado") */}
+          <div className="absolute right-4 sm:right-7 top-1/2 -translate-y-1/2 z-20 flex flex-col items-end gap-2.5">
+            {(micEnabled && highSensitivity) || sideMicNotice ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className={`px-3 py-1.5 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all ${
+                  micEnabled && highSensitivity
+                    ? isHearingSpeech
+                      ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
+                      : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                    : 'bg-[#070d1c]/90 border-white/15 text-slate-300'
+                }`}
+              >
+                <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      micEnabled && highSensitivity
+                        ? isHearingSpeech
+                          ? 'bg-emerald-300 animate-ping'
+                          : micReady
+                            ? 'bg-emerald-400 animate-pulse'
+                            : 'bg-amber-400 animate-pulse'
+                        : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>
+                    {micEnabled && highSensitivity
+                      ? 'Só fala ativado'
+                      : 'Modo padrão'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-300 mt-0.5">
+                  {sideMicNotice
+                    ? sideMicNotice
+                    : micEnabled && highSensitivity
+                      ? isHearingSpeech
+                        ? 'Ouvindo você com ganho 3.2x...'
+                        : micReady
+                          ? 'Alta sensibilidade ativa'
+                          : 'Toque para permitir áudio'
+                      : 'Toque para aumentar sensibilidade'}
+                </p>
+              </div>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={handleSideMicClick}
+              aria-pressed={micEnabled && highSensitivity}
+              aria-label={
+                micEnabled && highSensitivity
+                  ? 'Microfone só fala ativado com alta sensibilidade'
+                  : 'Ativar microfone só fala com alta sensibilidade'
+              }
+              title="Só fala ativado — aumenta a sensibilidade do microfone para ouvir melhor"
+              className={`relative w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                micEnabled && highSensitivity
+                  ? isHearingSpeech
+                    ? 'bg-emerald-400/30 border-emerald-300 text-white scale-110 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
+                    : 'bg-[#070d1c]/92 border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_24px_rgba(16,185,129,0.35)]'
+                  : 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
+              }`}
+            >
+              <Mic className="w-6 h-6" aria-hidden="true" />
+              <AudioLines
+                className={`w-3.5 h-3.5 absolute -bottom-0.5 -right-0.5 rounded-full p-0.5 ${
+                  micEnabled && highSensitivity
+                    ? 'bg-emerald-500 text-slate-950'
+                    : 'bg-slate-700 text-slate-200'
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+          </div>
 
           {/* Hidden Photo/Video File Input */}
           <input

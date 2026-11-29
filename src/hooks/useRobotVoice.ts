@@ -8,8 +8,10 @@ interface UseRobotVoiceOptions {
 
 const MIN_SPEECH_START_RMS = 0.0065;
 const MIN_SPEECH_CONTINUE_RMS = 0.0042;
+const BOOST_SPEECH_START_RMS = 0.0022;
+const BOOST_SPEECH_CONTINUE_RMS = 0.0014;
 const SILENCE_HANGOVER_MS = 950;
-const MIN_UTTERANCE_MS = 350;
+const MIN_UTTERANCE_MS = 320;
 const MAX_UTTERANCE_MS = 18000;
 
 function blobToBase64(blob: Blob): Promise<string> {
@@ -58,6 +60,7 @@ export function useRobotVoice({
   onSpeechCaptured,
 }: UseRobotVoiceOptions) {
   const [micEnabled, setMicEnabled] = useState(true);
+  const [highSensitivity, setHighSensitivity] = useState(true);
   const [speakerEnabled, setSpeakerEnabled] = useState(true);
   const [micReady, setMicReady] = useState(false);
   const [micPermissionGranted, setMicPermissionGranted] = useState<
@@ -67,11 +70,14 @@ export function useRobotVoice({
 
   const audioLevelRef = useRef<number>(0);
   const micEnabledRef = useRef<boolean>(true);
+  const highSensitivityRef = useRef<boolean>(true);
   const speakerEnabledRef = useRef<boolean>(true);
   const activityStateRef = useRef<RobotActivityState>(activityState);
   const onSpeechCapturedRef = useRef(onSpeechCaptured);
 
   const streamRef = useRef<MediaStream | null>(null);
+  const boostedStreamRef = useRef<MediaStream | null>(null);
+  const gainNodeRef = useRef<GainNode | null>(null);
   const inputCtxRef = useRef<AudioContext | null>(null);
   const outputCtxRef = useRef<AudioContext | null>(null);
   const currentSourceRef = useRef<AudioBufferSourceNode | null>(null);
@@ -85,6 +91,17 @@ export function useRobotVoice({
   useEffect(() => {
     micEnabledRef.current = micEnabled;
   }, [micEnabled]);
+
+  useEffect(() => {
+    highSensitivityRef.current = highSensitivity;
+    if (gainNodeRef.current && inputCtxRef.current) {
+      gainNodeRef.current.gain.setTargetAtTime(
+        highSensitivity ? 3.2 : 1.0,
+        inputCtxRef.current.currentTime,
+        0.05,
+      );
+    }
+  }, [highSensitivity]);
 
   useEffect(() => {
     speakerEnabledRef.current = speakerEnabled;
@@ -162,6 +179,8 @@ export function useRobotVoice({
       }
       streamRef.current = null;
     }
+    boostedStreamRef.current = null;
+    gainNodeRef.current = null;
     if (inputCtxRef.current) {
       void inputCtxRef.current.close().catch(() => {});
       inputCtxRef.current = null;
@@ -214,9 +233,26 @@ export function useRobotVoice({
       }
 
       const source = inputCtx.createMediaStreamSource(stream);
+      const gainNode = inputCtx.createGain();
+      gainNode.gain.value = highSensitivityRef.current ? 3.2 : 1.0;
+      gainNodeRef.current = gainNode;
+
+      const compressor = inputCtx.createDynamicsCompressor();
+      compressor.threshold.value = -24;
+      compressor.knee.value = 18;
+      compressor.ratio.value = 6;
+      compressor.attack.value = 0.003;
+      compressor.release.value = 0.2;
+
       const analyser = inputCtx.createAnalyser();
       analyser.fftSize = 1024;
-      source.connect(analyser);
+
+      const mediaDest = inputCtx.createMediaStreamDestination();
+      source.connect(gainNode);
+      gainNode.connect(compressor);
+      compressor.connect(analyser);
+      compressor.connect(mediaDest);
+      boostedStreamRef.current = mediaDest.stream;
 
       const timeData = new Float32Array(analyser.fftSize);
       const preferredMime = getSupportedAudioMimeType();
@@ -228,11 +264,14 @@ export function useRobotVoice({
       let chunks: BlobPart[] = [];
 
       const beginUtterance = () => {
-        if (isRecording || !streamRef.current) return;
+        const recordStream =
+          (highSensitivityRef.current ? boostedStreamRef.current : null) ??
+          streamRef.current;
+        if (isRecording || !recordStream) return;
         try {
           const recorder = preferredMime
-            ? new MediaRecorder(streamRef.current, { mimeType: preferredMime })
-            : new MediaRecorder(streamRef.current);
+            ? new MediaRecorder(recordStream, { mimeType: preferredMime })
+            : new MediaRecorder(recordStream);
           const actualMime = recorder.mimeType || preferredMime || 'audio/webm';
           chunks = [];
 
@@ -308,17 +347,19 @@ export function useRobotVoice({
           if (!isRecording) {
             // Adapt background noise floor slowly
             noiseFloor = noiseFloor * 0.96 + Math.min(rms, 0.02) * 0.04;
+            const boosted = highSensitivityRef.current;
             const startThreshold = Math.max(
-              MIN_SPEECH_START_RMS,
-              noiseFloor * 2.6,
+              boosted ? BOOST_SPEECH_START_RMS : MIN_SPEECH_START_RMS,
+              noiseFloor * (boosted ? 1.55 : 2.6),
             );
             if (rms > startThreshold) {
               beginUtterance();
             }
           } else {
+            const boosted = highSensitivityRef.current;
             const continueThreshold = Math.max(
-              MIN_SPEECH_CONTINUE_RMS,
-              noiseFloor * 1.7,
+              boosted ? BOOST_SPEECH_CONTINUE_RMS : MIN_SPEECH_CONTINUE_RMS,
+              noiseFloor * (boosted ? 1.25 : 1.7),
             );
             const now = performance.now();
             if (rms > continueThreshold) {
@@ -574,14 +615,31 @@ export function useRobotVoice({
     });
   }, [stopOutputAudio, unlockOutputAudio]);
 
+  const toggleHighSensitivity = useCallback(() => {
+    unlockOutputAudio();
+    if (!micEnabledRef.current) {
+      setMicEnabled(true);
+      setHighSensitivity(true);
+      return;
+    }
+    if (!streamRef.current) {
+      setHighSensitivity(true);
+      void startMicPipeline();
+      return;
+    }
+    setHighSensitivity((prev) => !prev);
+  }, [startMicPipeline, unlockOutputAudio]);
+
   return {
     micEnabled,
+    highSensitivity,
     speakerEnabled,
     micReady,
     micPermissionGranted,
     isHearingSpeech,
     audioLevelRef,
     toggleMic,
+    toggleHighSensitivity,
     toggleSpeaker,
     playRobotAudio,
     stopOutputAudio,

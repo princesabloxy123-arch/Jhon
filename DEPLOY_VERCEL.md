@@ -25,6 +25,7 @@ npm run build
 npx vercel --prod
 ```
 
-## 3. Firebase Auth (Domínio Autorizado)
-Após o deploy, copie a URL gerada pela Vercel (ex: `https://seu-projeto.vercel.app`) e adicione-a em:
-**Firebase Console → Authentication → Settings → Authorized domains** para que o login com Google funcione no domínio final.
+## 3. Firebase Auth (Domínio Autorizado — não precisa de DNS)
+Não é necessário configurar DNS no Firebase para a Vercel. Após publicar na Vercel, copie apenas o endereço gerado (ex: `seu-projeto.vercel.app`) e adicione-o no projeto Firebase (`gen-lang-client-0545377423`) em:
+**Firebase Console → Authentication → Settings → Authorized domains → Add domain**.
+
