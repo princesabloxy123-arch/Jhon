@@ -3,41 +3,72 @@ import type { RobotActivityState } from '../types/hologram';
 
 export interface SpeechCaptureMeta {
   seqId: number;
-  usedSpeculative: boolean;
   speechDurationMs: number;
+  transcriptHint?: string;
+}
+
+interface SpeechRecognitionAltLike {
+  transcript?: string;
+}
+
+interface SpeechRecognitionResultLike {
+  isFinal: boolean;
+  length: number;
+  [index: number]: SpeechRecognitionAltLike | undefined;
+}
+
+interface SpeechRecognitionEventLike {
+  resultIndex: number;
+  results: {
+    length: number;
+    [index: number]: SpeechRecognitionResultLike | undefined;
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type SpeechRecognitionCtor = new () => SpeechRecognitionLike;
+
+function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
+  if (typeof window === 'undefined') return null;
+  const w = window as unknown as {
+    SpeechRecognition?: SpeechRecognitionCtor;
+    webkitSpeechRecognition?: SpeechRecognitionCtor;
+  };
+  return w.SpeechRecognition || w.webkitSpeechRecognition || null;
+}
+
+function isMobileBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 }
 
 interface UseRobotVoiceOptions {
   activityState: RobotActivityState;
   isTurnBusy?: boolean;
+  apiInCooldown?: boolean;
   onSpeechCaptured: (
     audioBase64: string,
     mimeType: string,
     meta: SpeechCaptureMeta,
   ) => Promise<void>;
-  onSpeechProgress?: (
-    audioBase64: string,
-    mimeType: string,
-    seqId: number,
-  ) => void;
-  onSpeculativeStart?: (
-    audioBase64: string,
-    mimeType: string,
-    seqId: number,
-    speechDurationMs: number,
-  ) => void;
-  onSpeculativeCancel?: (seqId: number) => void;
 }
 
-const MIN_SPEECH_START_RMS = 0.0065;
-const MIN_SPEECH_CONTINUE_RMS = 0.0032;
-const BOOST_SPEECH_START_RMS = 0.0022;
-const BOOST_SPEECH_CONTINUE_RMS = 0.0011;
-const SILENCE_HANGOVER_MS = 1150;
-const SPECULATIVE_START_MS = 400;
-const PROGRESS_INTERVAL_MS = 950;
-const PAUSE_INDICATOR_MS = 350;
-const MIN_UTTERANCE_MS = 280;
+const MIN_SPEECH_START_RMS = 0.0085;
+const MIN_SPEECH_CONTINUE_RMS = 0.004;
+const BOOST_SPEECH_START_RMS = 0.0042;
+const BOOST_SPEECH_CONTINUE_RMS = 0.002;
+const SILENCE_HANGOVER_MS = 1100;
+const MIN_UTTERANCE_MS = 380;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -104,10 +135,8 @@ function getAudioContextCtor(): typeof AudioContext | null {
 export function useRobotVoice({
   activityState,
   isTurnBusy = false,
+  apiInCooldown = false,
   onSpeechCaptured,
-  onSpeechProgress,
-  onSpeculativeStart,
-  onSpeculativeCancel,
 }: UseRobotVoiceOptions) {
   const [micEnabled, setMicEnabled] = useState(true);
   const [highSensitivity, setHighSensitivity] = useState(true);
@@ -120,8 +149,6 @@ export function useRobotVoice({
     boolean | null
   >(null);
   const [isHearingSpeech, setIsHearingSpeech] = useState(false);
-  const [isWaitingSpeechEnd, setIsWaitingSpeechEnd] = useState(false);
-  const [liveSpeechDurationMs, setLiveSpeechDurationMs] = useState(0);
 
   const audioLevelRef = useRef<number>(0);
   const micEnabledRef = useRef<boolean>(true);
@@ -135,9 +162,6 @@ export function useRobotVoice({
   const speakerEnabledRef = useRef<boolean>(true);
   const activityStateRef = useRef<RobotActivityState>(activityState);
   const onSpeechCapturedRef = useRef(onSpeechCaptured);
-  const onSpeechProgressRef = useRef(onSpeechProgress);
-  const onSpeculativeStartRef = useRef(onSpeculativeStart);
-  const onSpeculativeCancelRef = useRef(onSpeculativeCancel);
   const utteranceSeqRef = useRef<number>(0);
 
   const streamRef = useRef<MediaStream | null>(null);
@@ -153,6 +177,12 @@ export function useRobotVoice({
   const vadRafRef = useRef<number>(0);
   const startingMicRef = useRef<boolean>(false);
   const suppressCaptureRef = useRef<boolean>(false);
+  const preferRawStreamRef = useRef<boolean>(false);
+  const apiInCooldownRef = useRef<boolean>(apiInCooldown);
+  const speechRecRef = useRef<SpeechRecognitionLike | null>(null);
+  const speechRecActiveRef = useRef<boolean>(false);
+  const speechRecFinalRef = useRef<string>('');
+  const speechRecInterimRef = useRef<string>('');
   const lastMicActivityRef = useRef<number>(
     typeof performance !== 'undefined' ? performance.now() : 0,
   );
@@ -196,15 +226,7 @@ export function useRobotVoice({
 
   useEffect(() => {
     onSpeechCapturedRef.current = onSpeechCaptured;
-    onSpeechProgressRef.current = onSpeechProgress;
-    onSpeculativeStartRef.current = onSpeculativeStart;
-    onSpeculativeCancelRef.current = onSpeculativeCancel;
-  }, [
-    onSpeechCaptured,
-    onSpeechProgress,
-    onSpeculativeStart,
-    onSpeculativeCancel,
-  ]);
+  }, [onSpeechCaptured]);
 
   const unlockOutputAudio = useCallback(() => {
     const AudioCtx = getAudioContextCtor();
@@ -259,6 +281,103 @@ export function useRobotVoice({
     }
   }, []);
 
+  const stopSilentSpeechRecognition = useCallback(() => {
+    speechRecActiveRef.current = false;
+    const rec = speechRecRef.current;
+    speechRecRef.current = null;
+    if (rec) {
+      rec.onresult = null;
+      rec.onerror = null;
+      rec.onend = null;
+      try {
+        rec.stop();
+      } catch {
+        // Ignore already stopped
+      }
+    }
+  }, []);
+
+  const startSilentSpeechRecognition = useCallback(() => {
+    if (speechRecActiveRef.current || speechRecRef.current) return;
+    if (
+      !micEnabledRef.current ||
+      micStandbyRef.current ||
+      micPausedRef.current ||
+      isTurnBusyRef.current ||
+      turnProcessingRef.current ||
+      (typeof document !== 'undefined' && document.hidden)
+    ) {
+      return;
+    }
+    if (isMobileBrowser() && !apiInCooldownRef.current) {
+      return;
+    }
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) return;
+
+    try {
+      const rec = new Ctor();
+      rec.lang = 'pt-BR';
+      rec.continuous = true;
+      rec.interimResults = true;
+
+      rec.onresult = (ev) => {
+        let interim = '';
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const res = ev.results[i];
+          const text = res?.[0]?.transcript || '';
+          if (!res || !text) continue;
+          if (res.isFinal) {
+            speechRecFinalRef.current = `${speechRecFinalRef.current} ${text}`.trim();
+          } else {
+            interim += `${text} `;
+          }
+        }
+        speechRecInterimRef.current = interim.trim();
+      };
+
+      rec.onerror = () => {
+        speechRecActiveRef.current = false;
+        speechRecRef.current = null;
+      };
+
+      rec.onend = () => {
+        speechRecActiveRef.current = false;
+        speechRecRef.current = null;
+        if (
+          micEnabledRef.current &&
+          !micStandbyRef.current &&
+          !micPausedRef.current &&
+          !isTurnBusyRef.current &&
+          !turnProcessingRef.current &&
+          (!isMobileBrowser() || apiInCooldownRef.current) &&
+          typeof document !== 'undefined' &&
+          !document.hidden
+        ) {
+          window.setTimeout(() => {
+            startSilentSpeechRecognition();
+          }, 260);
+        }
+      };
+
+      speechRecRef.current = rec;
+      speechRecActiveRef.current = true;
+      rec.start();
+    } catch {
+      speechRecActiveRef.current = false;
+      speechRecRef.current = null;
+    }
+  }, []);
+
+  const consumeSilentTranscriptHint = useCallback((): string | undefined => {
+    const combined = `${speechRecFinalRef.current} ${speechRecInterimRef.current}`
+      .replace(/\s+/g, ' ')
+      .trim();
+    speechRecFinalRef.current = '';
+    speechRecInterimRef.current = '';
+    return combined || undefined;
+  }, []);
+
   const syncTurnMicGate = useCallback(() => {
     if (reactivateTimerRef.current) {
       window.clearTimeout(reactivateTimerRef.current);
@@ -270,6 +389,7 @@ export function useRobotVoice({
       micPausedRef.current = true;
       setMicPaused(true);
       setInputTracksEnabled(false);
+      stopSilentSpeechRecognition();
       if (activityStateRef.current !== 'speaking') {
         audioLevelRef.current = 0;
       }
@@ -279,6 +399,7 @@ export function useRobotVoice({
     if (!micEnabledRef.current || micStandbyRef.current) {
       micPausedRef.current = false;
       setMicPaused(false);
+      stopSilentSpeechRecognition();
       return;
     }
 
@@ -301,11 +422,30 @@ export function useRobotVoice({
       lastMicActivityRef.current = performance.now();
       micPausedRef.current = false;
       setMicPaused(false);
+      speechRecFinalRef.current = '';
+      speechRecInterimRef.current = '';
+      startSilentSpeechRecognition();
     }, 320);
-  }, [setInputTracksEnabled]);
+  }, [
+    setInputTracksEnabled,
+    startSilentSpeechRecognition,
+    stopSilentSpeechRecognition,
+  ]);
+
+  useEffect(() => {
+    apiInCooldownRef.current = apiInCooldown;
+    if (apiInCooldown) {
+      startSilentSpeechRecognition();
+    } else if (isMobileBrowser()) {
+      stopSilentSpeechRecognition();
+    }
+  }, [apiInCooldown, startSilentSpeechRecognition, stopSilentSpeechRecognition]);
 
   useEffect(() => {
     isTurnBusyRef.current = isTurnBusy;
+    if (typeof performance !== 'undefined') {
+      lastMicActivityRef.current = performance.now();
+    }
     syncTurnMicGate();
   }, [isTurnBusy, syncTurnMicGate]);
 
@@ -353,9 +493,9 @@ export function useRobotVoice({
         void inputCtxRef.current.close().catch(() => {});
         inputCtxRef.current = null;
       }
+      stopSilentSpeechRecognition();
       setMicReady(false);
       setIsHearingSpeech(false);
-      setIsWaitingSpeechEnd(false);
       micPausedRef.current = false;
       setMicPaused(false);
       const shouldStandby = mode === 'standby' && micEnabledRef.current;
@@ -365,7 +505,7 @@ export function useRobotVoice({
         audioLevelRef.current = 0;
       }
     },
-    [],
+    [stopSilentSpeechRecognition],
   );
 
   const startMicPipeline = useCallback(async () => {
@@ -411,6 +551,11 @@ export function useRobotVoice({
       setMicPaused(shouldLockNow);
       setMicPermissionGranted(true);
       setMicReady(true);
+      if (!shouldLockNow) {
+        speechRecFinalRef.current = '';
+        speechRecInterimRef.current = '';
+        startSilentSpeechRecognition();
+      }
 
       const AudioCtx = getAudioContextCtor();
       if (!AudioCtx) return;
@@ -450,43 +595,19 @@ export function useRobotVoice({
       let isRecording = false;
       let recordStartedAt = 0;
       let lastSpeechAt = 0;
-      let lastProgressAt = 0;
-      let lastDurationUiAt = 0;
-      let lastProgressChunkCount = 0;
-      let speculativeTriggered = false;
-      let currentUtteranceSeq = 0;
       let currentMimeType = preferredMime || 'audio/webm';
-      let noiseFloor = 0.003;
+      let noiseFloor = 0.004;
       let chunks: BlobPart[] = [];
-
-      const emitProgressSnapshot = (kind: 'progress' | 'speculative') => {
-        if (!isRecording || chunks.length === 0) return;
-        const snapshot = new Blob(chunks.slice(), { type: currentMimeType });
-        if (snapshot.size < 800) return;
-        const seqId = currentUtteranceSeq;
-        const speechDur = Math.max(250, Math.round(lastSpeechAt - recordStartedAt));
-        void blobToBase64(snapshot)
-          .then((b64) => {
-            if (!isRecording || currentUtteranceSeq !== seqId) return;
-            if (kind === 'speculative') {
-              onSpeculativeStartRef.current?.(
-                b64,
-                currentMimeType,
-                seqId,
-                speechDur,
-              );
-            } else {
-              onSpeechProgressRef.current?.(b64, currentMimeType, seqId);
-            }
-          })
-          .catch(() => {});
-      };
 
       const beginUtterance = () => {
         const recordStream =
-          (highSensitivityRef.current ? boostedStreamRef.current : null) ??
-          streamRef.current;
+          (!preferRawStreamRef.current && highSensitivityRef.current
+            ? boostedStreamRef.current
+            : null) ?? streamRef.current;
         if (isRecording || !recordStream) return;
+        const usedBoosted =
+          Boolean(boostedStreamRef.current) &&
+          recordStream === boostedStreamRef.current;
         try {
           const recorder = preferredMime
             ? new MediaRecorder(recordStream, { mimeType: preferredMime })
@@ -494,9 +615,6 @@ export function useRobotVoice({
           const actualMime = recorder.mimeType || preferredMime || 'audio/webm';
           currentMimeType = actualMime;
           const seqId = ++utteranceSeqRef.current;
-          currentUtteranceSeq = seqId;
-          speculativeTriggered = false;
-          lastProgressChunkCount = 0;
           chunks = [];
 
           recorder.ondataavailable = (e) => {
@@ -507,18 +625,14 @@ export function useRobotVoice({
           recorder.onstop = async () => {
             const duration = performance.now() - recordStartedAt;
             const speechDurationMs = Math.max(
-              250,
+              300,
               Math.round(lastSpeechAt - recordStartedAt),
             );
             const recordedChunks = chunks;
-            const usedSpeculative = speculativeTriggered;
             chunks = [];
             isRecording = false;
-            speculativeTriggered = false;
             recorderRef.current = null;
             setIsHearingSpeech(false);
-            setIsWaitingSpeechEnd(false);
-            setLiveSpeechDurationMs(0);
 
             const shouldSuppress = suppressCaptureRef.current;
             suppressCaptureRef.current = false;
@@ -529,8 +643,8 @@ export function useRobotVoice({
               duration < MIN_UTTERANCE_MS ||
               recordedChunks.length === 0
             ) {
-              if (usedSpeculative) {
-                onSpeculativeCancelRef.current?.(seqId);
+              if (usedBoosted && recordedChunks.length === 0 && !shouldSuppress) {
+                preferRawStreamRef.current = true;
               }
               turnProcessingRef.current = false;
               syncTurnMicGate();
@@ -539,15 +653,18 @@ export function useRobotVoice({
 
             const blob = new Blob(recordedChunks, { type: actualMime });
             if (blob.size < 800) {
-              if (usedSpeculative) {
-                onSpeculativeCancelRef.current?.(seqId);
+              if (usedBoosted) {
+                preferRawStreamRef.current = true;
               }
               turnProcessingRef.current = false;
               syncTurnMicGate();
               return;
             }
 
-            // Pause hardware microphone cleanly during processing -> delivery -> Jhon speaking
+            const transcriptHint = consumeSilentTranscriptHint();
+            stopSilentSpeechRecognition();
+
+            // Pause hardware microphone cleanly AFTER question is finalized
             turnProcessingRef.current = true;
             micPausedRef.current = true;
             setMicPaused(true);
@@ -557,8 +674,8 @@ export function useRobotVoice({
               const b64 = await blobToBase64(blob);
               await onSpeechCapturedRef.current(b64, actualMime, {
                 seqId,
-                usedSpeculative,
                 speechDurationMs,
+                transcriptHint,
               });
             } catch (err) {
               console.error('Speech capture error:', err);
@@ -573,10 +690,8 @@ export function useRobotVoice({
           isRecording = true;
           recordStartedAt = performance.now();
           lastSpeechAt = recordStartedAt;
-          lastProgressAt = recordStartedAt;
-          lastDurationUiAt = recordStartedAt;
           setIsHearingSpeech(true);
-          setLiveSpeechDurationMs(0);
+          startSilentSpeechRecognition();
         } catch (err) {
           console.error('MediaRecorder start error:', err);
         }
@@ -618,7 +733,7 @@ export function useRobotVoice({
             const boosted = highSensitivityRef.current;
             const startThreshold = Math.max(
               boosted ? BOOST_SPEECH_START_RMS : MIN_SPEECH_START_RMS,
-              noiseFloor * (boosted ? 1.55 : 2.6),
+              noiseFloor * (boosted ? 1.85 : 2.8),
             );
             if (rms > startThreshold) {
               lastMicActivityRef.current = now;
@@ -632,45 +747,13 @@ export function useRobotVoice({
             }
           } else {
             lastMicActivityRef.current = now;
-            if (now - lastDurationUiAt >= 90) {
-              lastDurationUiAt = now;
-              setLiveSpeechDurationMs(Math.max(0, Math.round(now - recordStartedAt)));
-            }
             const boosted = highSensitivityRef.current;
             const continueThreshold = Math.max(
               boosted ? BOOST_SPEECH_CONTINUE_RMS : MIN_SPEECH_CONTINUE_RMS,
-              noiseFloor * (boosted ? 1.18 : 1.55),
+              noiseFloor * (boosted ? 1.3 : 1.7),
             );
             if (rms > continueThreshold) {
               lastSpeechAt = now;
-              setIsWaitingSpeechEnd(false);
-              if (speculativeTriggered) {
-                speculativeTriggered = false;
-                onSpeculativeCancelRef.current?.(currentUtteranceSeq);
-              }
-            } else if (now - lastSpeechAt > PAUSE_INDICATOR_MS) {
-              setIsWaitingSpeechEnd(true);
-            }
-
-            // Live real-time transcription snapshots while user is still speaking
-            if (
-              now - lastProgressAt >= PROGRESS_INTERVAL_MS &&
-              chunks.length > lastProgressChunkCount
-            ) {
-              lastProgressAt = now;
-              lastProgressChunkCount = chunks.length;
-              emitProgressSnapshot('progress');
-            }
-
-            // Early speculative task execution at pause while mic stays open up to hangover
-            if (
-              !speculativeTriggered &&
-              now - lastSpeechAt >= SPECULATIVE_START_MS &&
-              now - recordStartedAt >= MIN_UTTERANCE_MS &&
-              chunks.length > 0
-            ) {
-              speculativeTriggered = true;
-              emitProgressSnapshot('speculative');
             }
 
             if (
@@ -681,11 +764,10 @@ export function useRobotVoice({
                 recorderRef.current &&
                 recorderRef.current.state === 'recording'
               ) {
-                // Immediately lock mic gate so no overlapping question starts before onstop completes
+                // Lock mic gate only once question speech has completely finished
                 turnProcessingRef.current = true;
                 micPausedRef.current = true;
                 setMicPaused(true);
-                setIsWaitingSpeechEnd(false);
                 recorderRef.current.stop();
               }
             }
@@ -712,7 +794,14 @@ export function useRobotVoice({
     } finally {
       startingMicRef.current = false;
     }
-  }, [setInputTracksEnabled, stopMicPipeline, syncTurnMicGate]);
+  }, [
+    consumeSilentTranscriptHint,
+    setInputTracksEnabled,
+    startSilentSpeechRecognition,
+    stopMicPipeline,
+    stopSilentSpeechRecognition,
+    syncTurnMicGate,
+  ]);
 
   useEffect(() => {
     if (micEnabled) {
@@ -824,7 +913,8 @@ export function useRobotVoice({
       if (
         !document.hidden &&
         micEnabledRef.current &&
-        !streamRef.current
+        !streamRef.current &&
+        !isTurnBusyRef.current
       ) {
         void startMicPipeline();
       } else if (streamRef.current) {
@@ -832,9 +922,13 @@ export function useRobotVoice({
       }
     };
     window.addEventListener('pointerdown', unlockAll, { passive: true });
+    window.addEventListener('touchstart', unlockAll, { passive: true });
+    window.addEventListener('click', unlockAll, { passive: true });
     window.addEventListener('keydown', unlockAll, { passive: true });
     return () => {
       window.removeEventListener('pointerdown', unlockAll);
+      window.removeEventListener('touchstart', unlockAll);
+      window.removeEventListener('click', unlockAll);
       window.removeEventListener('keydown', unlockAll);
     };
   }, [startMicPipeline, unlockOutputAudio]);
@@ -1140,7 +1234,6 @@ export function useRobotVoice({
       turnProcessingRef.current = true;
       micPausedRef.current = true;
       setMicPaused(true);
-      setIsWaitingSpeechEnd(false);
       recorderRef.current.stop();
     }
   }, []);
@@ -1155,8 +1248,6 @@ export function useRobotVoice({
     autoStandbyEnabled,
     micPermissionGranted,
     isHearingSpeech,
-    isWaitingSpeechEnd,
-    liveSpeechDurationMs,
     audioLevelRef,
     toggleMic,
     wakeMic,

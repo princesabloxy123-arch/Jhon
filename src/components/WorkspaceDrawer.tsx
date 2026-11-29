@@ -61,6 +61,7 @@ import {
 } from '../lib/robotMemory';
 import type {
   AdminConfig,
+  ApiRouterStatus,
   AssistantTask,
   AssistantTaskCategory,
   CitySearchResult,
@@ -139,6 +140,7 @@ interface WorkspaceDrawerProps {
   adminUnlocked: boolean;
   onConsumeSearch: () => Promise<boolean>;
   onOpenPaywall: (reason: 'search_limit' | 'package_locked') => void;
+  apiRouterStatus: ApiRouterStatus | null;
 }
 
 const DEFAULT_ADMIN_CFG: AdminConfig = {
@@ -197,6 +199,7 @@ export function WorkspaceDrawer({
   adminUnlocked,
   onConsumeSearch,
   onOpenPaywall,
+  apiRouterStatus,
 }: WorkspaceDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
@@ -2026,6 +2029,34 @@ export function WorkspaceDrawer({
                         className="hidden"
                       />
                     </div>
+                  </div>
+                </div>
+
+                {/* 105,600+ Q&A Backup Knowledge Base Card */}
+                <div className="rounded-xl border border-emerald-400/30 bg-[#081320] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-semibold text-emerald-200 flex items-center gap-1.5">
+                        <Database className="w-4 h-4 text-emerald-400" />
+                        <span>
+                          Banco de Pesquisas & Backup (
+                          {(apiRouterStatus?.totalIndexedCount ?? 105600).toLocaleString('pt-BR')}{' '}
+                          Perguntas e Respostas)
+                        </span>
+                      </h4>
+                      <p className="text-[11px] text-slate-300 mt-0.5">
+                        Pesquisas salvas no arquivo: {apiRouterStatus?.learnedEntriesCount ?? 0} · Regras admin:{' '}
+                        {apiRouterStatus?.customEntriesCount ?? 0}
+                      </p>
+                    </div>
+                    <a
+                      href="/api/robot/kb?action=backup100k"
+                      download
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs font-medium text-emerald-100"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Baixar Backup 100k (.NDJSON)</span>
+                    </a>
                   </div>
                 </div>
 

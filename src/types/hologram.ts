@@ -218,3 +218,29 @@ export interface PlatformUser {
   updatedAtMs: number;
 }
 
+export type RobotSourceMode = 'gemini-api' | 'backup-kb';
+
+export interface ApiRouterStatus {
+  mode: RobotSourceMode;
+  manualBankOnly: boolean;
+  shouldTryGemini: boolean;
+  cooldownUntilMs: number;
+  cooldownRemainingSec: number;
+  lastError: string | null;
+  lastSuccessAtMs: number | null;
+  lastFailureAtMs: number | null;
+  matrixEntriesCount: number;
+  learnedEntriesCount: number;
+  customEntriesCount: number;
+  totalIndexedCount: number;
+}
+
+export interface KbCacheEntry {
+  id: string;
+  question: string;
+  answer: string;
+  category: string;
+  createdAtMs: number;
+  hits: number;
+}
+

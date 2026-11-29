@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type FormEvent,
+} from 'react';
 import type { User } from 'firebase/auth';
 import {
   Ban,
@@ -6,6 +12,7 @@ import {
   Check,
   CheckCircle2,
   Copy,
+  Database,
   Download,
   Eye,
   FileCode2,
@@ -14,11 +21,15 @@ import {
   KeyRound,
   Lock,
   MessageCircle,
+  Mic,
+  MicOff,
   PackageCheck,
   RefreshCw,
   RotateCcw,
+  Send,
   Shield,
   Sliders,
+  Sparkles,
   Trash2,
   Unlock,
   Users,
@@ -35,11 +46,13 @@ import {
   verifyPasscodeOnServer,
 } from '../lib/robotMemory';
 import type {
+  ApiRouterStatus,
   CosmicPaletteId,
   ExpressionMode,
   PlatformConfig,
   PlatformUser,
   PublishedSite,
+  RobotSourceMode,
 } from '../types/hologram';
 
 interface AdminMasterModalProps {
@@ -54,6 +67,12 @@ interface AdminMasterModalProps {
   onUpdateLocalConfig: (cfg: PlatformConfig) => void;
   onEditSiteInAdmin: (site: PublishedSite) => void;
   onDeleteSite: (siteId: string) => Promise<void>;
+  apiRouterStatus: ApiRouterStatus | null;
+  preferredEngine: RobotSourceMode | null;
+  onSwitchRobotEngine: (
+    engine: RobotSourceMode,
+  ) => Promise<{ ok: boolean; message: string }>;
+  onRefreshApiStatus: () => Promise<void>;
 }
 
 type AdminSectionTab = 'users' | 'robot' | 'sites' | 'vercel';
@@ -96,6 +115,62 @@ function formatWhatsappLink(phone: string, text: string): string {
   return `https://wa.me/${full}?text=${encodeURIComponent(text)}`;
 }
 
+function blobToBase64(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      const result = reader.result;
+      if (typeof result !== 'string') {
+        reject(new Error('Falha ao ler áudio de configuração.'));
+        return;
+      }
+      const commaIdx = result.indexOf(',');
+      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+    };
+    reader.onerror = () =>
+      reject(reader.error ?? new Error('Erro de leitura do áudio.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function getSupportedConfigMimeType(): string {
+  if (typeof MediaRecorder === 'undefined') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/ogg;codecs=opus',
+    'audio/mp4',
+  ];
+  for (const type of candidates) {
+    if (MediaRecorder.isTypeSupported(type)) return type;
+  }
+  return '';
+}
+
+interface VoiceConfigPatch {
+  robotName?: string;
+  palette?: CosmicPaletteId;
+  expression?: ExpressionMode;
+  universeSpeed?: number;
+  holoDensity?: number;
+  autoOrbit?: boolean;
+  maxFreeSearches?: number;
+  adminWhatsapp?: string;
+  adminOwnerName?: string;
+  pixKey?: string;
+  pixBank?: string;
+  personalityUpdateMode: 'append' | 'replace' | 'clear' | 'none';
+  personalityInstruction?: string;
+}
+
+interface VoiceConfigLogEntry {
+  id: string;
+  transcript: string;
+  summary: string;
+  savedToCloud: boolean;
+  createdAtMs: number;
+}
+
 export function AdminMasterModal({
   open,
   user,
@@ -108,6 +183,10 @@ export function AdminMasterModal({
   onUpdateLocalConfig,
   onEditSiteInAdmin,
   onDeleteSite,
+  apiRouterStatus,
+  preferredEngine,
+  onSwitchRobotEngine,
+  onRefreshApiStatus,
 }: AdminMasterModalProps) {
   const [passInput, setPassInput] = useState('');
   const [passError, setPassError] = useState<string | null>(null);
@@ -125,6 +204,30 @@ export function AdminMasterModal({
   const [cfgDraft, setCfgDraft] = useState<PlatformConfig>(platformConfig);
   const [savingCfg, setSavingCfg] = useState(false);
   const [cfgSavedMsg, setCfgSavedMsg] = useState<string | null>(null);
+
+  // Admin Configuration Microphone -> Jhon Database State
+  const [voiceCmdRecording, setVoiceCmdRecording] = useState(false);
+  const [voiceCmdApplying, setVoiceCmdApplying] = useState(false);
+  const [voiceCmdText, setVoiceCmdText] = useState('');
+  const [voiceCmdError, setVoiceCmdError] = useState<string | null>(null);
+  const [voiceCmdLevel, setVoiceCmdLevel] = useState(0);
+  const [voiceConfigLogs, setVoiceConfigLogs] = useState<VoiceConfigLogEntry[]>(
+    [],
+  );
+  const cfgDraftRef = useRef<PlatformConfig>(platformConfig);
+  const adminMicStreamRef = useRef<MediaStream | null>(null);
+  const adminMicRecorderRef = useRef<MediaRecorder | null>(null);
+  const adminMicCtxRef = useRef<AudioContext | null>(null);
+  const adminMicRafRef = useRef<number>(0);
+
+  // 105k Backup KB & API Reconnection State
+  const [probingApi, setProbingApi] = useState(false);
+  const [probeNotice, setProbeNotice] = useState<string | null>(null);
+  const [kbQuestion, setKbQuestion] = useState('');
+  const [kbAnswer, setKbAnswer] = useState('');
+  const [kbCategory, setKbCategory] = useState('Atendimento & Negócio');
+  const [kbSaving, setKbSaving] = useState(false);
+  const [kbNotice, setKbNotice] = useState<string | null>(null);
 
   // System Directory & Vercel Export State
   const [manifest, setManifest] = useState<SystemManifest | null>(null);
@@ -144,7 +247,12 @@ export function AdminMasterModal({
 
   useEffect(() => {
     setCfgDraft(platformConfig);
+    cfgDraftRef.current = platformConfig;
   }, [platformConfig]);
+
+  useEffect(() => {
+    cfgDraftRef.current = cfgDraft;
+  }, [cfgDraft]);
 
   useEffect(() => {
     if (!open || !adminUnlocked || !isCloudOwner) return;
@@ -187,6 +295,48 @@ export function AdminMasterModal({
       setLoadingManifest(false);
     }
   }, [adminToken]);
+
+  const releaseAdminMicHardware = useCallback(() => {
+    if (adminMicRafRef.current) {
+      cancelAnimationFrame(adminMicRafRef.current);
+      adminMicRafRef.current = 0;
+    }
+    if (
+      adminMicRecorderRef.current &&
+      adminMicRecorderRef.current.state !== 'inactive'
+    ) {
+      try {
+        adminMicRecorderRef.current.stop();
+      } catch {
+        // Ignore
+      }
+    }
+    adminMicRecorderRef.current = null;
+    if (adminMicStreamRef.current) {
+      for (const track of adminMicStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      adminMicStreamRef.current = null;
+    }
+    if (adminMicCtxRef.current) {
+      void adminMicCtxRef.current.close().catch(() => {});
+      adminMicCtxRef.current = null;
+    }
+    setVoiceCmdRecording(false);
+    setVoiceCmdLevel(0);
+  }, []);
+
+  useEffect(() => {
+    if (!open || section !== 'robot') {
+      releaseAdminMicHardware();
+    }
+  }, [open, section, releaseAdminMicHardware]);
+
+  useEffect(() => {
+    return () => {
+      releaseAdminMicHardware();
+    };
+  }, [releaseAdminMicHardware]);
 
   useEffect(() => {
     if (open && adminUnlocked && adminToken && section === 'vercel') {
@@ -308,6 +458,270 @@ export function AdminMasterModal({
       window.setTimeout(() => setCopiedUid(null), 2000);
     } catch {
       // Clipboard blocked
+    }
+  };
+
+  const applyVoiceConfigCommand = async (payload: {
+    audioBase64?: string;
+    mimeType?: string;
+    commandText?: string;
+  }) => {
+    if (!adminToken) {
+      setVoiceCmdError('Desbloqueie o painel administrador primeiro.');
+      return;
+    }
+    setVoiceCmdApplying(true);
+    setVoiceCmdError(null);
+    setCfgSavedMsg(null);
+    try {
+      const current = cfgDraftRef.current;
+      const res = await fetch('/api/admin/voice-config', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          ...payload,
+          currentConfig: current,
+        }),
+      });
+
+      const data = (await res.json()) as {
+        transcript?: string;
+        summary?: string;
+        patch?: VoiceConfigPatch;
+        error?: string;
+      };
+
+      if (!res.ok || !data.patch) {
+        throw new Error(
+          data.error || 'Não foi possível interpretar o comando de configuração.',
+        );
+      }
+
+      const patch = data.patch;
+      let nextPersonality = current.robotPersonalityPrompt;
+      if (patch.personalityUpdateMode === 'clear') {
+        nextPersonality = '';
+      } else if (
+        patch.personalityUpdateMode === 'replace' &&
+        patch.personalityInstruction
+      ) {
+        nextPersonality = patch.personalityInstruction.slice(0, 2000);
+      } else if (
+        patch.personalityUpdateMode === 'append' &&
+        patch.personalityInstruction
+      ) {
+        const cleanAdd = patch.personalityInstruction.trim();
+        if (cleanAdd) {
+          nextPersonality = nextPersonality.trim()
+            ? `${nextPersonality.trim()}\n• ${cleanAdd}`.slice(0, 2000)
+            : cleanAdd.slice(0, 2000);
+        }
+      }
+
+      const updated: PlatformConfig = {
+        ...current,
+        robotName: patch.robotName ?? current.robotName,
+        palette: patch.palette ?? current.palette,
+        expression: patch.expression ?? current.expression,
+        universeSpeed: patch.universeSpeed ?? current.universeSpeed,
+        holoDensity: patch.holoDensity ?? current.holoDensity,
+        autoOrbit:
+          typeof patch.autoOrbit === 'boolean'
+            ? patch.autoOrbit
+            : current.autoOrbit,
+        maxFreeSearches: patch.maxFreeSearches ?? current.maxFreeSearches,
+        adminWhatsapp: patch.adminWhatsapp ?? current.adminWhatsapp,
+        adminOwnerName: patch.adminOwnerName ?? current.adminOwnerName,
+        pixKey: patch.pixKey ?? current.pixKey,
+        pixBank: patch.pixBank ?? current.pixBank,
+        robotPersonalityPrompt: nextPersonality,
+        updatedAtMs: Date.now(),
+      };
+
+      setCfgDraft(updated);
+      cfgDraftRef.current = updated;
+      onUpdateLocalConfig(updated);
+
+      let savedToCloud = false;
+      if (isCloudOwner) {
+        await savePlatformConfigToDb(updated);
+        savedToCloud = true;
+      }
+
+      const logEntry: VoiceConfigLogEntry = {
+        id: `vcfg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        transcript: data.transcript || payload.commandText || 'Áudio enviado',
+        summary:
+          data.summary ||
+          'Configuração atualizada no banco de dados do robô Jhon.',
+        savedToCloud,
+        createdAtMs: Date.now(),
+      };
+
+      setVoiceConfigLogs((prev) => [logEntry, ...prev].slice(0, 10));
+      setVoiceCmdText('');
+      setCfgSavedMsg(
+        savedToCloud
+          ? 'Atualização gravada no Banco de Dados Firebase do Jhon!'
+          : 'Aplicado ao Jhon na tela (entre com Google proprietário p/ gravar na nuvem).',
+      );
+      window.setTimeout(() => setCfgSavedMsg(null), 4000);
+    } catch (err) {
+      setVoiceCmdError(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao atualizar configuração do robô.',
+      );
+    } finally {
+      setVoiceCmdApplying(false);
+    }
+  };
+
+  const handleToggleAdminVoiceMic = async () => {
+    if (voiceCmdApplying) return;
+
+    if (voiceCmdRecording) {
+      if (
+        adminMicRecorderRef.current &&
+        adminMicRecorderRef.current.state === 'recording'
+      ) {
+        adminMicRecorderRef.current.stop();
+      } else {
+        releaseAdminMicHardware();
+      }
+      return;
+    }
+
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia
+    ) {
+      setVoiceCmdError('Microfone não suportado neste navegador.');
+      return;
+    }
+
+    setVoiceCmdError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      adminMicStreamRef.current = stream;
+
+      const mimeType = getSupportedConfigMimeType();
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+      const actualMime = recorder.mimeType || mimeType || 'audio/webm';
+      const chunks: BlobPart[] = [];
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = async () => {
+        if (adminMicRafRef.current) {
+          cancelAnimationFrame(adminMicRafRef.current);
+          adminMicRafRef.current = 0;
+        }
+        if (adminMicStreamRef.current) {
+          for (const t of adminMicStreamRef.current.getTracks()) t.stop();
+          adminMicStreamRef.current = null;
+        }
+        if (adminMicCtxRef.current) {
+          void adminMicCtxRef.current.close().catch(() => {});
+          adminMicCtxRef.current = null;
+        }
+        adminMicRecorderRef.current = null;
+        setVoiceCmdRecording(false);
+        setVoiceCmdLevel(0);
+
+        const blob = new Blob(chunks, { type: actualMime });
+        if (blob.size < 900) {
+          setVoiceCmdError(
+            'Áudio muito curto. Fale o comando completo para atualizar o Jhon.',
+          );
+          return;
+        }
+        try {
+          const b64 = await blobToBase64(blob);
+          await applyVoiceConfigCommand({
+            audioBase64: b64,
+            mimeType: actualMime,
+          });
+        } catch (err) {
+          setVoiceCmdError(
+            err instanceof Error
+              ? err.message
+              : 'Falha ao processar áudio de configuração.',
+          );
+        }
+      };
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext?: typeof AudioContext })
+          .webkitAudioContext;
+
+      if (AudioCtx) {
+        const ctx = new AudioCtx();
+        adminMicCtxRef.current = ctx;
+        const source = ctx.createMediaStreamSource(stream);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 512;
+        source.connect(analyser);
+        const timeData = new Float32Array(analyser.fftSize);
+        let speechHeard = false;
+        let lastSpeechAt = performance.now();
+        const startedAt = performance.now();
+
+        const monitorLevel = () => {
+          if (!adminMicStreamRef.current || recorder.state !== 'recording') {
+            return;
+          }
+          analyser.getFloatTimeDomainData(timeData);
+          let sumSq = 0;
+          for (let i = 0; i < timeData.length; i++) {
+            sumSq += timeData[i] * timeData[i];
+          }
+          const rms = Math.sqrt(sumSq / timeData.length);
+          setVoiceCmdLevel(Math.min(1, rms * 10));
+
+          const now = performance.now();
+          if (rms > 0.008) {
+            speechHeard = true;
+            lastSpeechAt = now;
+          } else if (
+            speechHeard &&
+            now - lastSpeechAt > 2100 &&
+            now - startedAt > 900
+          ) {
+            recorder.stop();
+            return;
+          } else if (now - startedAt > 35000) {
+            recorder.stop();
+            return;
+          }
+
+          adminMicRafRef.current = requestAnimationFrame(monitorLevel);
+        };
+        adminMicRafRef.current = requestAnimationFrame(monitorLevel);
+      }
+
+      adminMicRecorderRef.current = recorder;
+      recorder.start(120);
+      setVoiceCmdRecording(true);
+    } catch {
+      releaseAdminMicHardware();
+      setVoiceCmdError(
+        'Não foi possível acessar o microfone. Verifique a permissão do navegador.',
+      );
     }
   };
 
@@ -481,7 +895,7 @@ export function AdminMasterModal({
             }`}
           >
             <Bot className="w-3.5 h-3.5" />
-            <span>Editar Robô & Plataforma</span>
+            <span>Configurar Robô Jhon (Voz & BD)</span>
           </button>
           <button
             type="button"
@@ -742,244 +1156,665 @@ export function AdminMasterModal({
             </div>
           )}
 
-          {/* EDIT ROBOT & PLATFORM SETTINGS SECTION */}
+          {/* EDIT ROBOT & PLATFORM SETTINGS SECTION (WITH ADMIN VOICE-TO-DB CONFIGURATOR) */}
           {section === 'robot' && (
-            <form onSubmit={handleSaveRobotAndPlatform} className="space-y-4">
-              <div className="rounded-xl border border-white/10 bg-[#0b1120] p-4 space-y-4">
-                <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                  <Sliders className="w-4 h-4 text-sky-400" />
-                  <span>Identidade, Visual 3D e Regras da Plataforma</span>
-                </h3>
+            <div className="space-y-4">
+              {/* Voice Configurator Microphone -> Jhon Firestore Database */}
+              <div className="rounded-xl border border-emerald-400/35 bg-gradient-to-br from-emerald-500/12 via-[#091322] to-sky-500/10 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 max-w-xl">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Database className="w-4 h-4 text-emerald-300" />
+                      <span>
+                        Microfone de Configuração • Banco de Dados do{' '}
+                        {cfgDraft.robotName}
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Tudo que você falar aqui atualiza diretamente o banco de
+                      dados do robô {cfgDraft.robotName}: novas regras de
+                      comportamento, personalidade, nome, cor 3D, expressão,
+                      velocidade, pesquisas ou dados do administrador.
+                    </p>
+                  </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Nome do Robô
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgDraft.robotName}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({ ...c, robotName: e.target.value }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Nome do Administrador
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgDraft.adminOwnerName}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          adminOwnerName: e.target.value,
-                        }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      WhatsApp do Administrador
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgDraft.adminWhatsapp}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          adminWhatsapp: e.target.value,
-                        }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    disabled={voiceCmdApplying}
+                    onClick={handleToggleAdminVoiceMic}
+                    className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-xl font-semibold text-xs border transition-all ${
+                      voiceCmdRecording
+                        ? 'bg-rose-500 hover:bg-rose-400 border-rose-300 text-white shadow-[0_0_24px_rgba(244,63,94,0.45)]'
+                        : 'bg-emerald-500 hover:bg-emerald-400 border-emerald-300 text-slate-950 shadow-[0_0_20px_rgba(16,185,129,0.35)]'
+                    } disabled:opacity-50`}
+                  >
+                    {voiceCmdRecording ? (
+                      <>
+                        <MicOff className="w-4 h-4" />
+                        <span>Finalizar e Atualizar {cfgDraft.robotName}</span>
+                      </>
+                    ) : voiceCmdApplying ? (
+                      <>
+                        <RefreshCw className="w-4 h-4 animate-spin" />
+                        <span>Atualizando Banco do Robô...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Mic className="w-4 h-4" />
+                        <span>Falar Configuração p/ o Robô</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Chave PIX (CPF)
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgDraft.pixKey}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({ ...c, pixKey: e.target.value }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 font-mono text-xs text-white"
-                    />
+                {voiceCmdRecording && (
+                  <div className="rounded-lg border border-emerald-400/40 bg-[#050a14] p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] text-emerald-200">
+                      <span className="font-medium">
+                        Ouvindo configuração no microfone do administrador...
+                      </span>
+                      <span>Fale o que deseja mudar e aguarde ou clique acima</span>
+                    </div>
+                    <div className="grid grid-cols-12 gap-1 h-2">
+                      {Array.from({ length: 12 }).map((_, idx) => {
+                        const active = voiceCmdLevel * 12 > idx;
+                        return (
+                          <div
+                            key={idx}
+                            className={`rounded-full transition-colors duration-75 ${
+                              active ? 'bg-emerald-400' : 'bg-white/10'
+                            }`}
+                          />
+                        );
+                      })}
+                    </div>
                   </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Banco / Conta PIX
-                    </label>
-                    <input
-                      type="text"
-                      value={cfgDraft.pixBank}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({ ...c, pixBank: e.target.value }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    />
-                  </div>
-                </div>
+                )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Paleta Holográfica 3D
-                    </label>
-                    <select
-                      value={cfgDraft.palette}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          palette: e.target.value as CosmicPaletteId,
-                        }))
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={voiceCmdText}
+                    onChange={(e) => setVoiceCmdText(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && voiceCmdText.trim()) {
+                        e.preventDefault();
+                        void applyVoiceConfigCommand({
+                          commandText: voiceCmdText.trim(),
+                        });
                       }
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    >
-                      <option value="cyan">Ciano Estelar</option>
-                      <option value="violet">Nebulosa Violeta</option>
-                      <option value="amber">Âmbar Solar</option>
-                      <option value="emerald">Éter Esmeralda</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Expressão Facial do Robô
-                    </label>
-                    <select
-                      value={cfgDraft.expression}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          expression: e.target.value as ExpressionMode,
-                        }))
-                      }
-                      className="w-full h-9 px-2.5 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    >
-                      <option value="contemplation">Contemplação</option>
-                      <option value="analysis">Análise Profunda</option>
-                      <option value="pulse">Pulso Cósmico</option>
-                    </select>
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Máximo de Pesquisas Gratuitas
-                    </label>
-                    <input
-                      type="number"
-                      min={1}
-                      max={1000}
-                      value={cfgDraft.maxFreeSearches}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          maxFreeSearches: Math.max(1, Number(e.target.value) || 10),
-                        }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Velocidade Universo ({cfgDraft.universeSpeed.toFixed(1)}x)
-                    </label>
-                    <input
-                      type="range"
-                      min={0.3}
-                      max={2.5}
-                      step={0.1}
-                      value={cfgDraft.universeSpeed}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          universeSpeed: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-sky-400"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Densidade Holograma ({cfgDraft.holoDensity.toFixed(1)}x)
-                    </label>
-                    <input
-                      type="range"
-                      min={0.4}
-                      max={2.0}
-                      step={0.1}
-                      value={cfgDraft.holoDensity}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          holoDensity: Number(e.target.value),
-                        }))
-                      }
-                      className="w-full accent-sky-400"
-                    />
-                  </div>
-                  <label className="flex items-center gap-2 text-xs text-slate-200 pt-3 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={cfgDraft.autoOrbit}
-                      onChange={(e) =>
-                        setCfgDraft((c) => ({
-                          ...c,
-                          autoOrbit: e.target.checked,
-                        }))
-                      }
-                      className="accent-sky-400 w-4 h-4"
-                    />
-                    <span>Órbita Automática 3D</span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Instruções Extras / Comportamento do Robô (Mente Gemini)
-                  </label>
-                  <textarea
-                    rows={4}
-                    value={cfgDraft.robotPersonalityPrompt}
-                    onChange={(e) =>
-                      setCfgDraft((c) => ({
-                        ...c,
-                        robotPersonalityPrompt: e.target.value,
-                      }))
-                    }
-                    placeholder="Ex: Sempre apresente ofertas da nossa loja, fale com sotaque acolhedor ou priorize sistemas PDV..."
-                    className="w-full p-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white placeholder:text-slate-500"
+                    }}
+                    placeholder='Ex: "Muda a cor para violeta, ativa órbita 3D e faz o Jhon ser especialista em vendas..."'
+                    className="flex-1 min-w-[220px] h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400"
                   />
+                  <button
+                    type="button"
+                    disabled={voiceCmdApplying || !voiceCmdText.trim()}
+                    onClick={() =>
+                      applyVoiceConfigCommand({
+                        commandText: voiceCmdText.trim(),
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-medium text-sky-100"
+                  >
+                    <Send className="w-3.5 h-3.5" />
+                    <span>Aplicar por Texto</span>
+                  </button>
                 </div>
+
+                {voiceCmdError && (
+                  <p className="text-xs text-rose-300 bg-rose-500/10 border border-rose-400/30 rounded-lg px-3 py-2">
+                    {voiceCmdError}
+                  </p>
+                )}
+
+                {voiceConfigLogs.length > 0 && (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Últimas atualizações aplicadas ao {cfgDraft.robotName}</span>
+                    </div>
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+                      {voiceConfigLogs.map((log) => (
+                        <div
+                          key={log.id}
+                          className="rounded-lg border border-white/10 bg-[#050914] px-3 py-2 text-xs space-y-0.5"
+                        >
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400">
+                            <span>
+                              Você falou:{' '}
+                              <strong className="text-sky-200">
+                                “{log.transcript}”
+                              </strong>
+                            </span>
+                            <span
+                              className={
+                                log.savedToCloud
+                                  ? 'text-emerald-300 font-medium'
+                                  : 'text-amber-300 font-medium'
+                              }
+                            >
+                              {log.savedToCloud
+                                ? 'Salvo no Firebase'
+                                : 'Aplicado local'}
+                            </span>
+                          </div>
+                          <p className="text-emerald-200 text-[11px]">
+                            {log.summary}
+                          </p>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs text-emerald-300 flex items-center gap-1.5">
-                  {cfgSavedMsg && (
-                    <>
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{cfgSavedMsg}</span>
-                    </>
+              {/* Conexão do Robô: Banco de Dados (Voz & Pesquisas) ⇄ Ativar/Reconectar Gemini */}
+              <div className="rounded-xl border border-sky-400/35 bg-[#091224] p-4 space-y-3.5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1 max-w-2xl">
+                    <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                      <Database className="w-4 h-4 text-sky-300" />
+                      <span>
+                        Conexão do Robô {cfgDraft.robotName} • Banco Local (Voz e Texto) & Gemini
+                      </span>
+                    </h3>
+                    <p className="text-xs text-slate-300 leading-relaxed">
+                      Escolha onde o {cfgDraft.robotName} deve processar as pesquisas de texto e microfone: conecte direto ao nosso Banco de Dados com{' '}
+                      {(apiRouterStatus?.totalIndexedCount ?? 105610).toLocaleString('pt-BR')}{' '}
+                      perguntas ou ative/reconecte no Gemini sempre que desejar.
+                    </p>
+                  </div>
+
+                  <a
+                    href="/api/robot/kb?action=backup100k"
+                    download
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 border border-white/15 text-slate-100 text-xs font-semibold"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Baixar Backup 100k (.NDJSON)</span>
+                  </a>
+                </div>
+
+                {/* Engine Switch Buttons: Banco de Dados vs Reconectar Gemini */}
+                {(() => {
+                  const bankActive =
+                    preferredEngine === 'backup-kb' ||
+                    apiRouterStatus?.mode === 'backup-kb' ||
+                    Boolean(apiRouterStatus?.manualBankOnly);
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      <button
+                        type="button"
+                        disabled={probingApi}
+                        onClick={async () => {
+                          setProbingApi(true);
+                          setProbeNotice(null);
+                          try {
+                            const r = await onSwitchRobotEngine('backup-kb');
+                            setProbeNotice(r.message);
+                          } finally {
+                            setProbingApi(false);
+                          }
+                        }}
+                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
+                          bankActive
+                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
+                            : 'bg-[#050811] border-white/15 text-slate-300 hover:border-emerald-400/40'
+                        }`}
+                      >
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold flex items-center gap-1.5">
+                            <Database className="w-3.5 h-3.5 text-emerald-300" />
+                            <span>Usar Nosso Banco de Dados (Voz & Pesquisas)</span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            Microfone e pesquisas respondem direto pelo banco local
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            bankActive
+                              ? 'bg-emerald-400 text-slate-950'
+                              : 'bg-white/10 text-slate-400'
+                          }`}
+                        >
+                          {bankActive ? 'CONECTADO' : 'ATIVAR'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={probingApi}
+                        onClick={async () => {
+                          setProbingApi(true);
+                          setProbeNotice(null);
+                          try {
+                            const r = await onSwitchRobotEngine('gemini-api');
+                            setProbeNotice(r.message);
+                          } finally {
+                            setProbingApi(false);
+                          }
+                        }}
+                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
+                          !bankActive
+                            ? 'bg-sky-500/20 border-sky-400/60 text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
+                            : 'bg-[#050811] border-white/15 text-slate-300 hover:border-sky-400/45'
+                        }`}
+                      >
+                        <div className="space-y-0.5">
+                          <div className="text-xs font-semibold flex items-center gap-1.5">
+                            <RefreshCw
+                              className={`w-3.5 h-3.5 text-sky-300 ${
+                                probingApi ? 'animate-spin' : ''
+                              }`}
+                            />
+                            <span>
+                              {probingApi
+                                ? 'Testando conexão Gemini...'
+                                : 'Ativar / Reconectar no Gemini'}
+                            </span>
+                          </div>
+                          <p className="text-[11px] text-slate-400">
+                            Redireciona pesquisas e microfone para o Gemini quando renovado
+                          </p>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
+                            !bankActive
+                              ? 'bg-sky-400 text-slate-950'
+                              : 'bg-white/10 text-sky-200'
+                          }`}
+                        >
+                          {!bankActive ? 'CONECTADO' : 'RECONECTAR'}
+                        </span>
+                      </button>
+                    </div>
+                  );
+                })()}
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
+                    <span className="text-[11px] text-slate-400">Conexão Atual</span>
+                    <p
+                      className={`font-semibold mt-0.5 ${
+                        preferredEngine === 'backup-kb' ||
+                        apiRouterStatus?.mode === 'backup-kb' ||
+                        apiRouterStatus?.manualBankOnly
+                          ? 'text-emerald-300'
+                          : 'text-sky-300'
+                      }`}
+                    >
+                      {preferredEngine === 'backup-kb' ||
+                      apiRouterStatus?.mode === 'backup-kb' ||
+                      apiRouterStatus?.manualBankOnly
+                        ? 'Banco de Dados Ativo'
+                        : 'Gemini Conectado'}
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
+                    <span className="text-[11px] text-slate-400">Base Indexada</span>
+                    <p className="font-bold text-white mt-0.5">
+                      {(apiRouterStatus?.totalIndexedCount ?? 105610).toLocaleString('pt-BR')} Q&As
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
+                    <span className="text-[11px] text-slate-400">Cache Copiado</span>
+                    <p className="font-bold text-sky-200 mt-0.5">
+                      {apiRouterStatus?.learnedEntriesCount ?? 0} pesquisas
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
+                    <span className="text-[11px] text-slate-400">Regras Admin BD</span>
+                    <p className="font-bold text-emerald-200 mt-0.5">
+                      {apiRouterStatus?.customEntriesCount ?? 0} entradas
+                    </p>
+                  </div>
+                </div>
+
+                {probeNotice && (
+                  <p className="text-xs text-sky-200 bg-sky-500/10 border border-sky-400/25 rounded-lg px-3 py-2">
+                    {probeNotice}
+                  </p>
+                )}
+
+                <div className="pt-2 border-t border-white/10 space-y-2">
+                  <h4 className="text-xs font-semibold text-slate-200">
+                    Ensinar Pergunta & Resposta Fixa no Banco Local do {cfgDraft.robotName}
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <input
+                      type="text"
+                      value={kbQuestion}
+                      onChange={(e) => setKbQuestion(e.target.value)}
+                      placeholder="Pergunta do cliente (ex: Qual horário atendem?)"
+                      className="sm:col-span-2 h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                    />
+                    <input
+                      type="text"
+                      value={kbCategory}
+                      onChange={(e) => setKbCategory(e.target.value)}
+                      placeholder="Categoria"
+                      className="h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={kbAnswer}
+                      onChange={(e) => setKbAnswer(e.target.value)}
+                      placeholder="Resposta exata que o Jhon deve dar (mesmo sem API)..."
+                      className="flex-1 min-w-[220px] h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                    />
+                    <button
+                      type="button"
+                      disabled={
+                        kbSaving ||
+                        !adminToken ||
+                        !kbQuestion.trim() ||
+                        !kbAnswer.trim()
+                      }
+                      onClick={async () => {
+                        if (!adminToken) return;
+                        setKbSaving(true);
+                        setKbNotice(null);
+                        try {
+                          const res = await fetch('/api/robot/kb', {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              Authorization: `Bearer ${adminToken}`,
+                            },
+                            body: JSON.stringify({
+                              action: 'add',
+                              question: kbQuestion.trim(),
+                              answer: kbAnswer.trim(),
+                              category: kbCategory.trim() || 'Regra Admin',
+                            }),
+                          });
+                          const data = (await res.json()) as {
+                            ok?: boolean;
+                            error?: string;
+                          };
+                          if (!res.ok || !data.ok) {
+                            throw new Error(
+                              data.error || 'Erro ao gravar no banco.',
+                            );
+                          }
+                          setKbQuestion('');
+                          setKbAnswer('');
+                          setKbNotice('Pergunta e resposta gravadas no banco offline do Jhon!');
+                          await onRefreshApiStatus();
+                        } catch (err) {
+                          setKbNotice(
+                            err instanceof Error
+                              ? err.message
+                              : 'Falha ao salvar entrada.',
+                          );
+                        } finally {
+                          setKbSaving(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 h-9 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 disabled:opacity-45 border border-emerald-400/40 text-xs font-medium text-emerald-100"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>{kbSaving ? 'Gravando...' : 'Gravar no Banco 105k'}</span>
+                    </button>
+                  </div>
+                  {kbNotice && (
+                    <p className="text-xs text-emerald-200">{kbNotice}</p>
                   )}
                 </div>
-                <button
-                  type="submit"
-                  disabled={savingCfg}
-                  className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs"
-                >
-                  {savingCfg ? 'Salvando...' : 'Salvar Alterações no Robô e Plataforma'}
-                </button>
               </div>
-            </form>
+
+              <form onSubmit={handleSaveRobotAndPlatform} className="space-y-4">
+                <div className="rounded-xl border border-white/10 bg-[#0b1120] p-4 space-y-4">
+                  <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-sky-400" />
+                    <span>Identidade, Visual 3D e Regras da Plataforma</span>
+                  </h3>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Nome do Robô
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.robotName}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({ ...c, robotName: e.target.value }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Nome do Administrador
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.adminOwnerName}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            adminOwnerName: e.target.value,
+                          }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        WhatsApp do Administrador
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.adminWhatsapp}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            adminWhatsapp: e.target.value,
+                          }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Chave PIX (CPF)
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.pixKey}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({ ...c, pixKey: e.target.value }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 font-mono text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Banco / Conta PIX
+                      </label>
+                      <input
+                        type="text"
+                        value={cfgDraft.pixBank}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({ ...c, pixBank: e.target.value }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Paleta Holográfica 3D
+                      </label>
+                      <select
+                        value={cfgDraft.palette}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            palette: e.target.value as CosmicPaletteId,
+                          }))
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      >
+                        <option value="cyan">Ciano Estelar</option>
+                        <option value="violet">Nebulosa Violeta</option>
+                        <option value="amber">Âmbar Solar</option>
+                        <option value="emerald">Éter Esmeralda</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Expressão Facial do Robô
+                      </label>
+                      <select
+                        value={cfgDraft.expression}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            expression: e.target.value as ExpressionMode,
+                          }))
+                        }
+                        className="w-full h-9 px-2.5 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      >
+                        <option value="contemplation">Contemplação</option>
+                        <option value="analysis">Análise Profunda</option>
+                        <option value="pulse">Pulso Cósmico</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Máximo de Pesquisas Gratuitas
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={1000}
+                        value={cfgDraft.maxFreeSearches}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            maxFreeSearches: Math.max(
+                              1,
+                              Number(e.target.value) || 10,
+                            ),
+                          }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Velocidade Universo ({cfgDraft.universeSpeed.toFixed(1)}x)
+                      </label>
+                      <input
+                        type="range"
+                        min={0.3}
+                        max={2.5}
+                        step={0.1}
+                        value={cfgDraft.universeSpeed}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            universeSpeed: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Densidade Holograma ({cfgDraft.holoDensity.toFixed(1)}x)
+                      </label>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.0}
+                        step={0.1}
+                        value={cfgDraft.holoDensity}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            holoDensity: Number(e.target.value),
+                          }))
+                        }
+                        className="w-full accent-sky-400"
+                      />
+                    </div>
+                    <label className="flex items-center gap-2 text-xs text-slate-200 pt-3 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={cfgDraft.autoOrbit}
+                        onChange={(e) =>
+                          setCfgDraft((c) => ({
+                            ...c,
+                            autoOrbit: e.target.checked,
+                          }))
+                        }
+                        className="accent-sky-400 w-4 h-4"
+                      />
+                      <span>Órbita Automática 3D</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1">
+                      <label className="block text-xs text-slate-400">
+                        Instruções Extras / Comportamento do Robô no Banco (Mente Gemini)
+                      </label>
+                      <span className="text-[10px] font-mono text-slate-400">
+                        {cfgDraft.robotPersonalityPrompt.length}/2000
+                      </span>
+                    </div>
+                    <textarea
+                      rows={4}
+                      maxLength={2000}
+                      value={cfgDraft.robotPersonalityPrompt}
+                      onChange={(e) =>
+                        setCfgDraft((c) => ({
+                          ...c,
+                          robotPersonalityPrompt: e.target.value,
+                        }))
+                      }
+                      placeholder="Ex: Sempre apresente ofertas da nossa loja, fale com sotaque acolhedor ou priorize sistemas PDV..."
+                      className="w-full p-3 rounded-lg bg-[#040814] border border-white/15 text-xs text-white placeholder:text-slate-500"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-emerald-300 flex items-center gap-1.5">
+                    {cfgSavedMsg && (
+                      <>
+                        <CheckCircle2 className="w-4 h-4" />
+                        <span>{cfgSavedMsg}</span>
+                      </>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingCfg}
+                    className="px-5 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 disabled:opacity-50 text-slate-950 font-semibold text-xs"
+                  >
+                    {savingCfg
+                      ? 'Salvando...'
+                      : 'Salvar Alterações no Robô e Plataforma'}
+                  </button>
+                </div>
+              </form>
+            </div>
           )}
 
           {/* ALL SITES & SYSTEMS SECTION */}

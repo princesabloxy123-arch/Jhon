@@ -25,6 +25,18 @@ import {
   getProjectManifest,
   readAllowlistedProjectFile,
 } from './api/_lib/vercelExporter.js';
+import {
+  interpretRobotVoiceConfig,
+  type VoiceConfigCurrentState,
+} from './api/_lib/robotVoiceConfig.js';
+import {
+  addCustomKbEntry,
+  build100kBackupNdjsonBuffer,
+  getApiRouterStatus,
+  listRecentCacheEntries,
+  setManualBankMode,
+} from './api/_lib/jhonKnowledgeBase.js';
+import { probeGeminiConnection } from './api/robot/kb.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -101,6 +113,93 @@ async function startServer() {
     return res.json(getProjectManifest(projectRoot));
   });
 
+  app.post('/api/admin/voice-config', async (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ')
+      ? authHeader.slice('Bearer '.length).trim()
+      : '';
+    if (!token || !verifyScopeToken(token, 'admin')) {
+      return res
+        .status(401)
+        .json({ error: 'Acesso restrito ao administrador autenticado.' });
+    }
+
+    try {
+      const body = (req.body || {}) as {
+        audioBase64?: unknown;
+        mimeType?: unknown;
+        commandText?: unknown;
+        currentConfig?: unknown;
+      };
+
+      const hasAudio =
+        typeof body.audioBase64 === 'string' &&
+        body.audioBase64.length >= 16 &&
+        body.audioBase64.length <= 15_000_000;
+      const hasText =
+        typeof body.commandText === 'string' &&
+        body.commandText.trim().length > 0 &&
+        body.commandText.length <= 4000;
+
+      if (!hasAudio && !hasText) {
+        return res.status(400).json({
+          error: 'Envie um áudio ou comando de configuração válido.',
+        });
+      }
+
+      const rawCfg = (body.currentConfig ||
+        {}) as Partial<VoiceConfigCurrentState>;
+      const currentConfig: VoiceConfigCurrentState = {
+        robotName: String(rawCfg.robotName || 'Jhon').slice(0, 60),
+        robotPersonalityPrompt: String(
+          rawCfg.robotPersonalityPrompt || '',
+        ).slice(0, 2000),
+        palette:
+          rawCfg.palette === 'violet' ||
+          rawCfg.palette === 'amber' ||
+          rawCfg.palette === 'emerald'
+            ? rawCfg.palette
+            : 'cyan',
+        expression:
+          rawCfg.expression === 'analysis' || rawCfg.expression === 'pulse'
+            ? rawCfg.expression
+            : 'contemplation',
+        universeSpeed: Number(rawCfg.universeSpeed) || 1.0,
+        holoDensity: Number(rawCfg.holoDensity) || 1.0,
+        autoOrbit: Boolean(rawCfg.autoOrbit),
+        maxFreeSearches: Math.max(1, Number(rawCfg.maxFreeSearches) || 10),
+        adminWhatsapp: String(rawCfg.adminWhatsapp || '96 98115-3517').slice(
+          0,
+          40,
+        ),
+        adminOwnerName: String(
+          rawCfg.adminOwnerName || 'Raimundo Netto',
+        ).slice(0, 80),
+        pixKey: String(rawCfg.pixKey || '330.048.558.44').slice(0, 80),
+        pixBank: String(
+          rawCfg.pixBank || 'Conta Caixa (Caixa Econômica Federal)',
+        ).slice(0, 80),
+      };
+
+      const result = await interpretRobotVoiceConfig({
+        audioBase64: hasAudio ? (body.audioBase64 as string) : undefined,
+        mimeType:
+          typeof body.mimeType === 'string' ? body.mimeType : 'audio/webm',
+        commandText: hasText ? (body.commandText as string).trim() : undefined,
+        currentConfig,
+      });
+
+      return res.json(result);
+    } catch (error) {
+      console.error('Admin voice-config error:', error);
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Erro ao interpretar comando de configuração do robô.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
   app.get('/api/maps-config', (_req, res) => {
     const apiKey = getGoogleMapsApiKey();
     res.json({
@@ -172,6 +271,110 @@ async function startServer() {
     }
   });
 
+  app.get('/api/robot/kb', (req, res) => {
+    const action =
+      typeof req.query.action === 'string' ? req.query.action : 'status';
+
+    if (action === 'backup100k') {
+      const buf = build100kBackupNdjsonBuffer();
+      const dateTag = new Date().toISOString().slice(0, 10);
+      res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="jhon-backup-100k-perguntas-respostas-${dateTag}.ndjson"`,
+      );
+      return res.status(200).send(buf);
+    }
+
+    const status = getApiRouterStatus();
+    const recent = listRecentCacheEntries(25);
+    return res.json({ status, recent });
+  });
+
+  app.post('/api/robot/kb', async (req, res) => {
+    try {
+      const body = (req.body || {}) as {
+        action?: unknown;
+        engine?: unknown;
+        question?: unknown;
+        answer?: unknown;
+        category?: unknown;
+      };
+
+      if (body.action === 'probe') {
+        const probe = await probeGeminiConnection();
+        return res.json({
+          ...probe,
+          status: getApiRouterStatus(),
+        });
+      }
+
+      if (body.action === 'set_engine') {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : '';
+        if (!token || !verifyScopeToken(token, 'admin')) {
+          return res
+            .status(401)
+            .json({ error: 'Acesso restrito ao administrador autenticado.' });
+        }
+        if (body.engine === 'backup-kb') {
+          const status = setManualBankMode(true);
+          return res.json({
+            ok: true,
+            message:
+              'Robô conectado ao nosso Banco de Dados para pesquisas de texto e microfone.',
+            status,
+          });
+        }
+        if (body.engine === 'gemini-api') {
+          const probe = await probeGeminiConnection();
+          return res.json({
+            ...probe,
+            status: getApiRouterStatus(),
+          });
+        }
+        return res.status(400).json({ error: 'Modo de conexão inválido.' });
+      }
+
+      if (body.action === 'add') {
+        const authHeader = req.headers.authorization || '';
+        const token = authHeader.startsWith('Bearer ')
+          ? authHeader.slice('Bearer '.length).trim()
+          : '';
+        if (!token || !verifyScopeToken(token, 'admin')) {
+          return res
+            .status(401)
+            .json({ error: 'Acesso restrito ao administrador autenticado.' });
+        }
+        const question = typeof body.question === 'string' ? body.question : '';
+        const answer = typeof body.answer === 'string' ? body.answer : '';
+        const category =
+          typeof body.category === 'string' ? body.category : undefined;
+        if (!question.trim() || !answer.trim()) {
+          return res
+            .status(400)
+            .json({ error: 'Pergunta e resposta são obrigatórias.' });
+        }
+        const entry = addCustomKbEntry({ question, answer, category });
+        return res.json({
+          ok: true,
+          entry,
+          status: getApiRouterStatus(),
+        });
+      }
+
+      return res.status(400).json({ error: 'Ação inválida.' });
+    } catch (error) {
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Erro ao gerenciar banco de dados Jhon.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
   app.post('/api/robot/think', async (req, res) => {
     try {
       const {
@@ -233,7 +436,11 @@ async function startServer() {
           : undefined;
 
       const cfgObj = robotConfig as
-        | { robotName?: unknown; robotPersonalityPrompt?: unknown }
+        | {
+            robotName?: unknown;
+            robotPersonalityPrompt?: unknown;
+            engineMode?: unknown;
+          }
         | undefined;
       const safeRobotConfig = cfgObj
         ? {
@@ -242,6 +449,10 @@ async function startServer() {
             robotPersonalityPrompt:
               typeof cfgObj.robotPersonalityPrompt === 'string'
                 ? cfgObj.robotPersonalityPrompt
+                : undefined,
+            engineMode:
+              cfgObj.engineMode === 'backup-kb' || cfgObj.engineMode === 'gemini-api'
+                ? (cfgObj.engineMode as 'backup-kb' | 'gemini-api')
                 : undefined,
           }
         : undefined;

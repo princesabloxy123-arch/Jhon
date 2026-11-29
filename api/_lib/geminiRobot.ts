@@ -9,6 +9,16 @@ import {
   searchCityPhotosAndPlace,
   type CitySearchResult,
 } from './placesAndImages.js';
+import {
+  getApiRouterStatus,
+  markGeminiFailure,
+  markGeminiSuccess,
+  queryJhonBackupKb,
+  recordLearnedQa,
+  shouldTryGeminiApi,
+  type ApiRouterStatus,
+  type RobotSourceMode,
+} from './jhonKnowledgeBase.js';
 
 export interface HistoryTurn {
   role: 'user' | 'robot';
@@ -46,6 +56,8 @@ export interface ThinkResult {
     | 'open_photos'
     | null;
   activeRouter?: string;
+  sourceMode?: RobotSourceMode;
+  apiStatus?: ApiRouterStatus;
   timings?: {
     transcribeMs?: number;
     mindMs: number;
@@ -323,9 +335,7 @@ export async function transcribeAudioBuffer(
     }
   }
 
-  throw lastError instanceof Error
-    ? lastError
-    : new Error('Falha em todos os roteadores de transcrição.');
+  throw new Error(formatGeminiErrorMessage(lastError).message);
 }
 
 async function synthesizeSpeechWav(
@@ -389,6 +399,67 @@ async function synthesizeSpeechWav(
   ]);
 }
 
+export function formatGeminiErrorMessage(err: unknown): {
+  message: string;
+  isQuota: boolean;
+  isAuth: boolean;
+} {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  let detail = raw;
+
+  // Unwrap nested Google API JSON error strings if present
+  try {
+    const parsed = JSON.parse(raw) as {
+      error?: { message?: string; status?: string; code?: number };
+    };
+    if (parsed?.error?.message) {
+      detail = parsed.error.message;
+      try {
+        const inner = JSON.parse(detail) as {
+          error?: { message?: string; status?: string; code?: number };
+        };
+        if (inner?.error?.message) {
+          detail = inner.error.message;
+        }
+      } catch {
+        // Keep outer detail
+      }
+    }
+  } catch {
+    // Keep raw text
+  }
+
+  const isQuota =
+    /429|RESOURCE_EXHAUSTED|quota|rate[- ]?limit|Too Many Requests/i.test(raw) ||
+    /429|RESOURCE_EXHAUSTED|quota/i.test(detail);
+  if (isQuota) {
+    return {
+      isQuota: true,
+      isAuth: false,
+      message:
+        'Gemini indisponível no momento. O robô continua operando normalmente pelo nosso Banco de Dados.',
+    };
+  }
+
+  const isAuth =
+    /403|PERMISSION_DENIED|API_KEY_INVALID|API key not valid/i.test(raw) ||
+    /403|PERMISSION_DENIED|API_KEY_INVALID/i.test(detail);
+  if (isAuth) {
+    return {
+      isQuota: false,
+      isAuth: true,
+      message:
+        'Chave de acesso não validada no momento. O robô continua operando pelo nosso Banco de Dados.',
+    };
+  }
+
+  return {
+    isQuota: false,
+    isAuth: false,
+    message: detail.slice(0, 320) || 'Erro ao processar inteligência de Jhon.',
+  };
+}
+
 function getFastThinkingConfig(model: string) {
   if (model === 'gemini-3.1-flash-lite') {
     return { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } };
@@ -411,6 +482,22 @@ function needsHeavyBuilder(text: string): boolean {
   );
 }
 
+function extractInlineTranscript(rawReply: string): {
+  transcript?: string;
+  cleanReply: string;
+} {
+  const match = rawReply.match(/^\s*\[\[PERGUNTA:\s*([\s\S]*?)\]\]\s*/i);
+  if (!match) {
+    return { cleanReply: rawReply };
+  }
+  const transcript = match[1].trim();
+  const cleanReply = rawReply.slice(match[0].length).trim();
+  return {
+    transcript: transcript || undefined,
+    cleanReply,
+  };
+}
+
 export interface RunRobotMindParams {
   message?: string;
   audioBase64?: string;
@@ -422,6 +509,7 @@ export interface RunRobotMindParams {
   robotConfig?: {
     robotName?: string;
     robotPersonalityPrompt?: string;
+    engineMode?: RobotSourceMode;
   };
 }
 
@@ -430,42 +518,104 @@ export async function runRobotMindStream(
   onEvent?: (event: ThinkStreamEvent) => void,
 ): Promise<ThinkResult> {
   const startedAt = Date.now();
-  const ai = getGeminiClient();
-  let effectiveMessage = (params.message ?? '').trim();
+  const effectiveMessage = (params.message ?? '').trim();
   const partialHint = (params.partialTranscript ?? '').trim();
-  let capturedTranscript: string | undefined;
-  let transcribeMs: number | undefined;
-  let parallelTranscriptPromise: Promise<string> | null = null;
+  let capturedTranscript: string | undefined = partialHint || undefined;
+
+  const effectiveName =
+    params.robotConfig?.robotName?.trim().slice(0, 60) || 'Jhon';
+
+  const runOfflineBackupFlow = async (
+    queryText: string,
+    hasAudioWithoutTranscript = false,
+  ): Promise<ThinkResult> => {
+    const cleanQuery = queryText.trim();
+    if (hasAudioWithoutTranscript && !cleanQuery) {
+      const apiStatus = getApiRouterStatus();
+      const mindMs = Date.now() - startedAt;
+      const noticeResult: ThinkResult = {
+        transcript: 'Comando de voz',
+        replyText:
+          'Não consegui ouvir sua pergunta com clareza pelo microfone. Pode falar novamente perto do microfone ou digitar sua pesquisa abaixo?',
+        audioBase64: null,
+        workspaceArtifact: null,
+        citySearchResult: null,
+        links: [],
+        action: null,
+        activeRouter: 'backup-kb-voice-ready',
+        sourceMode: 'backup-kb',
+        apiStatus,
+        timings: { mindMs, totalMs: mindMs },
+      };
+      onEvent?.({ type: 'preview', result: noticeResult });
+      onEvent?.({ type: 'done', result: noticeResult });
+      return noticeResult;
+    }
+
+    if (params.audioBase64 && cleanQuery) {
+      onEvent?.({ type: 'transcript', text: cleanQuery });
+    }
+
+    const kbRes = await queryJhonBackupKb({
+      queryText: cleanQuery || 'ajuda ferramentas',
+      robotName: effectiveName,
+      userLocation: params.userLocation,
+    });
+    const mindMs = Date.now() - startedAt;
+    const apiStatus = getApiRouterStatus();
+    const result: ThinkResult = {
+      ...(cleanQuery && params.audioBase64 ? { transcript: cleanQuery } : {}),
+      replyText: kbRes.replyText,
+      audioBase64: null,
+      workspaceArtifact: kbRes.workspaceArtifact,
+      citySearchResult: kbRes.citySearchResult ?? null,
+      links: kbRes.links,
+      action: kbRes.action,
+      activeRouter: kbRes.activeRouter,
+      sourceMode: 'backup-kb',
+      apiStatus,
+      timings: {
+        mindMs,
+        totalMs: mindMs,
+      },
+    };
+    onEvent?.({ type: 'preview', result });
+    onEvent?.({ type: 'done', result });
+    return result;
+  };
+
+  if (!effectiveMessage && !params.audioBase64) {
+    throw new Error('Mensagem vazia.');
+  }
+
+  // If Admin locked to local Banco de Dados OR Gemini is in cooldown, serve straight from our 105k KB
+  if (
+    params.robotConfig?.engineMode === 'backup-kb' ||
+    !shouldTryGeminiApi()
+  ) {
+    return runOfflineBackupFlow(
+      effectiveMessage || partialHint,
+      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
+    );
+  }
+
+  let ai: GoogleGenAI;
+  try {
+    ai = getGeminiClient();
+  } catch (err) {
+    const msg = formatGeminiErrorMessage(err).message;
+    markGeminiFailure(msg);
+    return runOfflineBackupFlow(
+      effectiveMessage || partialHint,
+      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
+    );
+  }
 
   const safeAudioMime =
     params.mimeType && /^audio\/(webm|ogg|mp4|mpeg|wav|aac)/i.test(params.mimeType)
       ? params.mimeType.split(';')[0]
       : 'audio/webm';
 
-  if (!effectiveMessage && params.audioBase64) {
-    const tStart = Date.now();
-    // Always run transcription in parallel without blocking Mind generation!
-    parallelTranscriptPromise = transcribeAudioBuffer(
-      params.audioBase64,
-      safeAudioMime,
-    ).then((t) => {
-      transcribeMs = Date.now() - tStart;
-      const clean = t.trim();
-      capturedTranscript = clean;
-      onEvent?.({ type: 'transcript', text: clean });
-      return clean;
-    });
-    if (partialHint.length >= 2) {
-      effectiveMessage = partialHint;
-    }
-  }
-
-  if (!effectiveMessage && !params.audioBase64) {
-    throw new Error('Mensagem vazia.');
-  }
-
-  const effectiveName =
-    params.robotConfig?.robotName?.trim().slice(0, 60) || 'Jhon';
   const extraPrompt = params.robotConfig?.robotPersonalityPrompt
     ?.trim()
     .slice(0, 2000);
@@ -491,9 +641,10 @@ export async function runRobotMindStream(
           },
         },
         {
-          text: partialHint
-            ? `[Responda sempre em Português do Brasil]\nOuça o áudio completo abaixo com atenção (prévia: "${partialHint}"). Se houver apenas silêncio sem fala, responda apenas [SILENCIO]. Caso contrário responda ou execute a tarefa o mais rápido possível.`
-            : `[Responda sempre em Português do Brasil]\nOuça o áudio abaixo com atenção. Se houver apenas silêncio sem fala, responda apenas [SILENCIO]. Caso contrário responda ou execute a tarefa o mais rápido possível.`,
+          text: `[Responda sempre em Português do Brasil]
+Ouça o áudio completo abaixo com máxima atenção.
+- Se houver apenas silêncio ou ruído sem fala humana, responda exatamente: [SILENCIO]
+- Caso contrário, comece sua resposta textual na primeira linha com [[PERGUNTA: transcrição exata em português do que foi falado]] e logo abaixo dê sua resposta ou execute a ferramenta solicitada o mais rápido possível.`,
         },
       ],
     });
@@ -518,9 +669,10 @@ export async function runRobotMindStream(
     openGpsTabDeclaration,
   ];
 
+  // Enable Google Search only when explicitly needed on text, or keep optional for audio
   const enableSearch = effectiveMessage
     ? needsWebSearch(effectiveMessage)
-    : true;
+    : false;
   const useBuilderFirst = effectiveMessage
     ? needsHeavyBuilder(effectiveMessage)
     : false;
@@ -590,10 +742,14 @@ export async function runRobotMindStream(
       lastError = err;
       streamedReply = '';
       collectedCalls.length = 0;
-      console.warn(
-        `Mind stream router ${model} fallback:`,
-        err instanceof Error ? err.message : err,
-      );
+      const errInfo = formatGeminiErrorMessage(err);
+      console.warn(`Mind stream router ${model} fallback:`, errInfo.message);
+
+      // Do not waste quota/time retrying the exact same model on 429 quota or 403 auth failures
+      if (errInfo.isQuota || errInfo.isAuth) {
+        continue;
+      }
+
       if (enableSearch) {
         try {
           await consumeStream(model, contents, false);
@@ -606,59 +762,34 @@ export async function runRobotMindStream(
           collectedCalls.length = 0;
         }
       }
-      // If parallel audio inlineData failed, fallback immediately to awaited text transcript
-      if (parallelTranscriptPromise) {
-        try {
-          const textTranscript = await parallelTranscriptPromise;
-          if (textTranscript) {
-            const textContents: Content[] = [
-              ...contents.slice(0, -1),
-              {
-                role: 'user',
-                parts: [
-                  {
-                    text: `[Responda sempre em Português do Brasil]\n${textTranscript}`,
-                  },
-                ],
-              },
-            ];
-            await consumeStream(model, textContents, false);
-            selectedRouter = `${model}-text`;
-            succeeded = true;
-            break;
-          }
-        } catch (err3) {
-          lastError = err3;
-          streamedReply = '';
-          collectedCalls.length = 0;
-        }
-      }
     }
   }
 
   if (!succeeded) {
-    throw lastError instanceof Error
-      ? lastError
-      : new Error('Todos os roteadores de inteligência falharam.');
+    const errInfo = formatGeminiErrorMessage(lastError);
+    markGeminiFailure(errInfo.message);
+    return runOfflineBackupFlow(
+      effectiveMessage || partialHint,
+      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
+    );
   }
 
-  if (parallelTranscriptPromise && capturedTranscript === undefined) {
-    try {
-      await parallelTranscriptPromise;
-    } catch {
-      if (partialHint) {
-        capturedTranscript = partialHint;
-      }
-    }
+  markGeminiSuccess();
+
+  const parsedInline = extractInlineTranscript(streamedReply);
+  if (parsedInline.transcript) {
+    capturedTranscript = parsedInline.transcript;
+    onEvent?.({ type: 'transcript', text: capturedTranscript });
   }
+
+  const cleanedStreamedReply = parsedInline.cleanReply;
 
   if (
     params.audioBase64 &&
     !params.message &&
-    (streamedReply.trim() === '[SILENCIO]' ||
-      (capturedTranscript === '' &&
-        (!streamedReply.trim() || streamedReply.includes('[SILENCIO]')) &&
-        collectedCalls.length === 0))
+    (cleanedStreamedReply.trim() === '[SILENCIO]' ||
+      streamedReply.trim() === '[SILENCIO]') &&
+    collectedCalls.length === 0
   ) {
     const emptyResult: ThinkResult = {
       transcript: '',
@@ -669,7 +800,6 @@ export async function runRobotMindStream(
       links: [],
       action: null,
       timings: {
-        transcribeMs,
         mindMs: Date.now() - startedAt,
         totalMs: Date.now() - startedAt,
       },
@@ -678,11 +808,12 @@ export async function runRobotMindStream(
     return emptyResult;
   }
 
-  const finalUserText = capturedTranscript || effectiveMessage || 'Comando de voz';
+  const finalUserText =
+    capturedTranscript || effectiveMessage || 'Comando de voz';
   let workspaceArtifact: WorkspacePayload | null = null;
   let citySearchResult: CitySearchResult | null = null;
   let action: ThinkResult['action'] = null;
-  let replyText = streamedReply.replace(/\[SILENCIO\]/g, '').trim();
+  let replyText = cleanedStreamedReply.replace(/\[SILENCIO\]/g, '').trim();
 
   if (collectedCalls.length > 0) {
     for (const call of collectedCalls) {
@@ -779,7 +910,23 @@ export async function runRobotMindStream(
                   : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
+  // Auto-save live Gemini research & response into Jhon's persistent backup database
+  if (finalUserText && replyText) {
+    recordLearnedQa({
+      question: finalUserText,
+      answer: replyText,
+      action,
+      links: collectedLinks,
+      category: workspaceArtifact
+        ? `Criação (${workspaceArtifact.mode})`
+        : citySearchResult
+          ? 'Fotos & Cidades'
+          : 'Pesquisa Gemini Salva',
+    });
+  }
+
   const mindMs = Date.now() - startedAt;
+  const apiStatus = getApiRouterStatus();
   const baseResult: ThinkResult = {
     ...(capturedTranscript !== undefined
       ? { transcript: capturedTranscript }
@@ -791,8 +938,9 @@ export async function runRobotMindStream(
     links: collectedLinks,
     action,
     activeRouter: selectedRouter,
+    sourceMode: 'gemini-api',
+    apiStatus,
     timings: {
-      transcribeMs,
       mindMs,
       totalMs: mindMs,
     },
@@ -812,7 +960,6 @@ export async function runRobotMindStream(
     ...baseResult,
     audioBase64,
     timings: {
-      transcribeMs,
       mindMs,
       ttsMs,
       totalMs,

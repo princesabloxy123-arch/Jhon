@@ -83,7 +83,11 @@ export default async function handler(req: ReqLike, res: ResLike) {
         : undefined;
 
     const cfgObj = robotConfig as
-      | { robotName?: unknown; robotPersonalityPrompt?: unknown }
+      | {
+          robotName?: unknown;
+          robotPersonalityPrompt?: unknown;
+          engineMode?: unknown;
+        }
       | undefined;
     const safeRobotConfig = cfgObj
       ? {
@@ -92,6 +96,10 @@ export default async function handler(req: ReqLike, res: ResLike) {
           robotPersonalityPrompt:
             typeof cfgObj.robotPersonalityPrompt === 'string'
               ? cfgObj.robotPersonalityPrompt
+              : undefined,
+          engineMode:
+            cfgObj.engineMode === 'backup-kb' || cfgObj.engineMode === 'gemini-api'
+              ? (cfgObj.engineMode as 'backup-kb' | 'gemini-api')
               : undefined,
         }
       : undefined;

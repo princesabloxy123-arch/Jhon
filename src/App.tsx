@@ -67,6 +67,7 @@ import {
 } from './lib/robotMemory';
 import type {
   AdminConfig,
+  ApiRouterStatus,
   AssistantTask,
   AssistantTaskCategory,
   CitySearchResult,
@@ -78,6 +79,7 @@ import type {
   PreviewSubMode,
   PublishedSite,
   RobotActivityState,
+  RobotSourceMode,
   UploadedMedia,
   UserProfile,
   WorkspaceArtifact,
@@ -108,6 +110,8 @@ interface ThinkApiResponse {
     | 'open_photos'
     | null;
   activeRouter?: string;
+  sourceMode?: RobotSourceMode;
+  apiStatus?: ApiRouterStatus;
   error?: string;
 }
 
@@ -182,6 +186,19 @@ export default function App() {
   const [paywallReason, setPaywallReason] = useState<
     'search_limit' | 'package_locked'
   >('package_locked');
+  const [apiRouterStatus, setApiRouterStatus] =
+    useState<ApiRouterStatus | null>(null);
+  const [preferredEngine, setPreferredEngine] = useState<RobotSourceMode | null>(
+    () => {
+      if (typeof window === 'undefined') return null;
+      try {
+        const saved = localStorage.getItem('jhon_preferred_engine');
+        return saved === 'backup-kb' || saved === 'gemini-api' ? saved : null;
+      } catch {
+        return null;
+      }
+    },
+  );
 
   const isOwnerAdmin = isAuthorizedUser(user) && isOwnerAdminEmail(user.email);
   const isPackageUnlocked = Boolean(
@@ -268,6 +285,108 @@ export default function App() {
       window.removeEventListener('gmp-quota-exceeded', onQuota);
     };
   }, []);
+
+  const refreshApiRouterStatus = useCallback(async () => {
+    try {
+      const res = await fetch('/api/robot/kb?action=status');
+      if (!res.ok) return;
+      const data = (await res.json()) as { status?: ApiRouterStatus };
+      if (data.status) {
+        setApiRouterStatus(data.status);
+        if (data.status.manualBankOnly) {
+          setPreferredEngine('backup-kb');
+        }
+      }
+    } catch {
+      // Ignore status check error
+    }
+  }, []);
+
+  const handleSwitchRobotEngine = useCallback(
+    async (
+      engine: RobotSourceMode,
+    ): Promise<{ ok: boolean; message: string }> => {
+      try {
+        const headers: Record<string, string> = {
+          'Content-Type': 'application/json',
+        };
+        if (adminToken) {
+          headers.Authorization = `Bearer ${adminToken}`;
+        }
+        const payload =
+          adminToken && engine === 'backup-kb'
+            ? { action: 'set_engine', engine: 'backup-kb' }
+            : adminToken && engine === 'gemini-api'
+              ? { action: 'set_engine', engine: 'gemini-api' }
+              : { action: 'probe' };
+
+        const res = await fetch('/api/robot/kb', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(payload),
+        });
+        const data = (await res.json()) as {
+          ok?: boolean;
+          message?: string;
+          error?: string;
+          status?: ApiRouterStatus;
+        };
+        if (data.status) {
+          setApiRouterStatus(data.status);
+        }
+
+        if (engine === 'backup-kb' && data.ok) {
+          setPreferredEngine('backup-kb');
+          try {
+            localStorage.setItem('jhon_preferred_engine', 'backup-kb');
+          } catch {
+            // Ignore storage error
+          }
+          return {
+            ok: true,
+            message:
+              data.message ||
+              'Robô conectado ao nosso Banco de Dados para pesquisas e microfone.',
+          };
+        }
+
+        if (engine === 'gemini-api' && data.ok) {
+          setPreferredEngine('gemini-api');
+          try {
+            localStorage.setItem('jhon_preferred_engine', 'gemini-api');
+          } catch {
+            // Ignore storage error
+          }
+          return {
+            ok: true,
+            message:
+              data.message ||
+              'Gemini ativado! Pesquisas de texto e microfone reconectadas ao Gemini.',
+          };
+        }
+
+        return {
+          ok: false,
+          message:
+            data.message ||
+            data.error ||
+            'Gemini ainda não respondeu no momento. O robô continua operando normalmente no nosso Banco de Dados.',
+        };
+      } catch {
+        return {
+          ok: false,
+          message:
+            'Não foi possível concluir a troca agora. O robô segue funcionando pelo nosso Banco de Dados.',
+        };
+      }
+    },
+    [adminToken],
+  );
+
+  useEffect(() => {
+    if (standaloneSiteId) return;
+    void refreshApiRouterStatus();
+  }, [refreshApiRouterStatus, standaloneSiteId]);
 
   useEffect(() => {
     return () => {
@@ -602,67 +721,16 @@ export default function App() {
     return true;
   }, []);
 
-  const [liveTranscript, setLiveTranscript] = useState('');
-  const [streamingReply, setStreamingReply] = useState('');
-  const [liveProcessMs, setLiveProcessMs] = useState(0);
+  const [activeQuestionMs, setActiveQuestionMs] = useState<number | null>(null);
   const [lastTurnTiming, setLastTurnTiming] = useState<{
     questionMs: number | null;
     responseMs: number;
   } | null>(null);
-  const lastTurnTimingTimerRef = useRef<number | null>(null);
   const processStartedAtRef = useRef<number | null>(null);
-  const liveTranscriptRef = useRef('');
-  const progressAbortRef = useRef<AbortController | null>(null);
-  const speculativeTaskRef = useRef<{
-    seqId: number;
-    startedAt: number;
-    speechDurationMs: number;
-    controller: AbortController;
-    previewResult: ThinkApiResponse | null;
-    doneResult: ThinkApiResponse | null;
-    transcript: string;
-    deltaText: string;
-    promise: Promise<{
-      previewResult: ThinkApiResponse | null;
-      doneResult: ThinkApiResponse;
-    }>;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!isThinking) {
-      setLiveProcessMs(0);
-      return;
-    }
-    if (!processStartedAtRef.current) {
-      processStartedAtRef.current = performance.now();
-    }
-    const id = window.setInterval(() => {
-      if (processStartedAtRef.current) {
-        setLiveProcessMs(
-          Math.max(0, Math.round(performance.now() - processStartedAtRef.current)),
-        );
-      }
-    }, 80);
-    return () => window.clearInterval(id);
-  }, [isThinking]);
-
-  useEffect(() => {
-    return () => {
-      if (lastTurnTimingTimerRef.current) {
-        window.clearTimeout(lastTurnTimingTimerRef.current);
-      }
-    };
-  }, []);
 
   const showTurnTimingHud = useCallback(
     (questionMs: number | null, responseMs: number) => {
       setLastTurnTiming({ questionMs, responseMs });
-      if (lastTurnTimingTimerRef.current) {
-        window.clearTimeout(lastTurnTimingTimerRef.current);
-      }
-      lastTurnTimingTimerRef.current = window.setTimeout(() => {
-        setLastTurnTiming(null);
-      }, 7000);
     },
     [],
   );
@@ -678,6 +746,10 @@ export default function App() {
         questionMs?: number | null;
       },
     ) => {
+      if (data.apiStatus) {
+        setApiRouterStatus(data.apiStatus);
+      }
+
       const replyText =
         data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
 
@@ -808,8 +880,8 @@ export default function App() {
 
         // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
         processStartedAtRef.current = null;
+        setActiveQuestionMs(null);
         setIsThinking(false);
-        setStreamingReply('');
         if (!handledTab) {
           setActiveTab('response');
           setWorkspaceOpen(true);
@@ -946,11 +1018,9 @@ export default function App() {
       if (!allowed) return;
 
       processStartedAtRef.current = performance.now();
+      setActiveQuestionMs(null);
       setTurnPhase('processing');
       setIsThinking(true);
-      setStreamingReply('');
-      setLiveTranscript('');
-      liveTranscriptRef.current = '';
 
       const userMsgId = generateSafeId('u');
       const userMsg: ConversationMessage = {
@@ -973,7 +1043,7 @@ export default function App() {
       }
 
       try {
-        const historyPayload = messagesRef.current.slice(-10).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-6).map((m) => ({
           role: m.role,
           text: m.text,
         }));
@@ -990,10 +1060,14 @@ export default function App() {
               robotName: platformConfigRef.current.robotName,
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
+              engineMode:
+                preferredEngine === 'backup-kb' ||
+                apiRouterStatus?.manualBankOnly
+                  ? 'backup-kb'
+                  : undefined,
             },
           },
           {
-            onDelta: (delta) => setStreamingReply((prev) => prev + delta),
             onPreview: async (preview) => {
               appliedPreview = true;
               previewElapsedMs = processStartedAtRef.current
@@ -1015,8 +1089,8 @@ export default function App() {
         });
       } catch (err) {
         processStartedAtRef.current = null;
+        setActiveQuestionMs(null);
         setIsThinking(false);
-        setStreamingReply('');
         const errText =
           err instanceof Error
             ? err.message
@@ -1046,155 +1120,8 @@ export default function App() {
     [applyThinkResponse, consumeSearchQuota, fetchThinkStream],
   );
 
-  const handleSpeechProgress = useCallback(
-    (audioBase64: string, mimeType: string) => {
-      if (
-        platformUserRef.current?.isBlocked &&
-        !adminUnlockedRef.current &&
-        !isOwnerAdminRef.current
-      ) {
-        return;
-      }
-
-      progressAbortRef.current?.abort();
-      const controller = new AbortController();
-      progressAbortRef.current = controller;
-
-      void fetch('/api/robot/transcribe', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({ audioBase64, mimeType }),
-      })
-        .then(async (r) => {
-          if (!r.ok) return;
-          const d = (await r.json()) as { text?: string };
-          const clean = (d.text ?? '').trim();
-          if (clean) {
-            liveTranscriptRef.current = clean;
-            setLiveTranscript(clean);
-          }
-        })
-        .catch(() => {
-          // Ignore aborted progress snapshots
-        });
-    },
-    [],
-  );
-
-  const handleSpeculativeCancel = useCallback((seqId: number) => {
-    const active = speculativeTaskRef.current;
-    if (active && active.seqId === seqId) {
-      active.controller.abort();
-      speculativeTaskRef.current = null;
-      setStreamingReply('');
-    }
-  }, []);
-
-  const handleSpeculativeStart = useCallback(
-    (
-      audioBase64: string,
-      mimeType: string,
-      seqId: number,
-      speechDurationMs: number,
-    ) => {
-      if (
-        platformUserRef.current?.isBlocked &&
-        !adminUnlockedRef.current &&
-        !isOwnerAdminRef.current
-      ) {
-        return;
-      }
-      if (!isPackageUnlockedRef.current) {
-        const used =
-          platformUserRef.current?.searchCount ?? localSearchCountRef.current;
-        const maxFree = platformConfigRef.current.maxFreeSearches || 10;
-        if (used >= maxFree) return;
-      }
-
-      if (speculativeTaskRef.current) {
-        speculativeTaskRef.current.controller.abort();
-      }
-
-      const controller = new AbortController();
-      const historyPayload = messagesRef.current.slice(-6).map((m) => ({
-        role: m.role,
-        text: m.text,
-      }));
-
-      const entry: NonNullable<typeof speculativeTaskRef.current> = {
-        seqId,
-        startedAt: performance.now(),
-        speechDurationMs,
-        controller,
-        previewResult: null,
-        doneResult: null,
-        transcript: liveTranscriptRef.current,
-        deltaText: '',
-        promise: Promise.resolve({
-          previewResult: null,
-          doneResult: {
-            replyText: '',
-            audioBase64: null,
-            workspaceArtifact: null,
-            links: [],
-            action: null,
-          },
-        }),
-      };
-
-      entry.promise = fetchThinkStream(
-        {
-          audioBase64,
-          mimeType,
-          partialTranscript: liveTranscriptRef.current || undefined,
-          history: historyPayload,
-          speak: speakerEnabledRef.current,
-          userLocation: userLocationRef.current ?? undefined,
-          robotConfig: {
-            robotName: platformConfigRef.current.robotName,
-            robotPersonalityPrompt:
-              platformConfigRef.current.robotPersonalityPrompt,
-          },
-        },
-        {
-          signal: controller.signal,
-          onTranscript: (t) => {
-            if (speculativeTaskRef.current?.seqId === seqId && t.trim()) {
-              entry.transcript = t.trim();
-              liveTranscriptRef.current = t.trim();
-              setLiveTranscript(t.trim());
-            }
-          },
-          onDelta: (delta) => {
-            if (speculativeTaskRef.current?.seqId === seqId) {
-              entry.deltaText += delta;
-              setStreamingReply(entry.deltaText);
-            }
-          },
-          onPreview: (preview) => {
-            if (speculativeTaskRef.current?.seqId === seqId) {
-              entry.previewResult = preview;
-            }
-          },
-        },
-      ).then((res) => {
-        entry.previewResult = res.previewResult;
-        entry.doneResult = res.doneResult;
-        return res;
-      });
-
-      // Prevent unhandled rejection if aborted early when user resumes speaking
-      entry.promise.catch(() => {});
-      speculativeTaskRef.current = entry;
-    },
-    [fetchThinkStream],
-  );
-
   const handleSpeechCaptured = useCallback(
     async (audioBase64: string, mimeType: string, meta: SpeechCaptureMeta) => {
-      progressAbortRef.current?.abort();
-
       if (
         platformUserRef.current?.isBlocked &&
         !adminUnlockedRef.current &&
@@ -1207,7 +1134,6 @@ export default function App() {
           platformUserRef.current?.searchCount ?? localSearchCountRef.current;
         const maxFree = platformConfigRef.current.maxFreeSearches || 10;
         if (used >= maxFree) {
-          handleSpeculativeCancel(meta.seqId);
           setPaywallReason('search_limit');
           setPaywallOpen(true);
           return;
@@ -1219,92 +1145,10 @@ export default function App() {
         : null;
 
       try {
-        const existingSpec = speculativeTaskRef.current;
-        if (meta.usedSpeculative && existingSpec?.seqId === meta.seqId) {
-          speculativeTaskRef.current = null;
-          processStartedAtRef.current = existingSpec.startedAt;
-          setTurnPhase('processing');
-          setIsThinking(true);
-          if (existingSpec.deltaText) {
-            setStreamingReply(existingSpec.deltaText);
-          }
-
-          let userTurnSaved = false;
-          const commitUserTranscript = (rawTranscript: string) => {
-            const clean = rawTranscript.trim();
-            if (!clean || userTurnSaved) return;
-            userTurnSaved = true;
-            void consumeSearchQuota();
-            const userMsg: ConversationMessage = {
-              id: generateSafeId('u'),
-              role: 'user',
-              text: clean,
-              hasArtifact: false,
-              durationMs: meta.speechDurationMs,
-              createdAtMs: Date.now(),
-            };
-            setMessages((prev) => [...prev, userMsg]);
-            if (activeUid) {
-              void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
-                console.error(e),
-              );
-            }
-          };
-
-          const { previewResult, doneResult } = await existingSpec.promise;
-          const previewProcessMs = Math.max(
-            60,
-            Math.round(performance.now() - existingSpec.startedAt),
-          );
-          const finalTranscript = (
-            doneResult.transcript ??
-            previewResult?.transcript ??
-            existingSpec.transcript ??
-            liveTranscriptRef.current
-          ).trim();
-
-          if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
-            processStartedAtRef.current = null;
-            setTurnPhase('idle');
-            setIsThinking(false);
-            setStreamingReply('');
-            setLiveTranscript('');
-            liveTranscriptRef.current = '';
-            return;
-          }
-
-          commitUserTranscript(finalTranscript || 'Comando de voz');
-          setLiveTranscript('');
-          liveTranscriptRef.current = '';
-
-          if (previewResult) {
-            await applyThinkResponse(previewResult, activeUid, {
-              skipAudio: true,
-              processingMs: previewProcessMs,
-              questionMs: meta.speechDurationMs,
-            });
-            await applyThinkResponse(doneResult, activeUid, {
-              skipVisualApply: true,
-              processingMs: previewProcessMs,
-              questionMs: meta.speechDurationMs,
-            });
-          } else {
-            await applyThinkResponse(doneResult, activeUid, {
-              processingMs: previewProcessMs,
-              questionMs: meta.speechDurationMs,
-            });
-          }
-          return;
-        }
-
-        if (existingSpec) {
-          existingSpec.controller.abort();
-          speculativeTaskRef.current = null;
-        }
         processStartedAtRef.current = performance.now();
+        setActiveQuestionMs(meta.speechDurationMs);
         setTurnPhase('processing');
         setIsThinking(true);
-        setStreamingReply('');
 
         const historyPayload = messagesRef.current.slice(-6).map((m) => ({
           role: m.role,
@@ -1312,6 +1156,7 @@ export default function App() {
         }));
 
         let userTurnSaved = false;
+        let lastCapturedTranscript = '';
         let appliedPreview = false;
         let previewElapsedMs: number | undefined;
         const commitUserTranscript = (rawTranscript: string) => {
@@ -1339,7 +1184,7 @@ export default function App() {
           {
             audioBase64,
             mimeType,
-            partialTranscript: liveTranscriptRef.current || undefined,
+            partialTranscript: meta.transcriptHint,
             history: historyPayload,
             speak: speakerEnabledRef.current,
             userLocation: userLocationRef.current ?? undefined,
@@ -1347,21 +1192,22 @@ export default function App() {
               robotName: platformConfigRef.current.robotName,
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
+              engineMode:
+                preferredEngine === 'backup-kb' ||
+                apiRouterStatus?.manualBankOnly
+                  ? 'backup-kb'
+                  : undefined,
             },
           },
           {
             onTranscript: (t) => {
               if (t.trim()) {
-                liveTranscriptRef.current = t.trim();
-                setLiveTranscript(t.trim());
-                commitUserTranscript(t);
+                lastCapturedTranscript = t.trim();
+                commitUserTranscript(lastCapturedTranscript);
               }
             },
-            onDelta: (delta) => setStreamingReply((prev) => prev + delta),
             onPreview: async (preview) => {
-              const t = (
-                preview.transcript ?? liveTranscriptRef.current
-              ).trim();
+              const t = (preview.transcript ?? lastCapturedTranscript).trim();
               if (t) commitUserTranscript(t);
               if (t || (preview.replyText ?? '').trim()) {
                 appliedPreview = true;
@@ -1382,21 +1228,17 @@ export default function App() {
         );
 
         const finalTranscript = (
-          doneResult.transcript ?? liveTranscriptRef.current
+          doneResult.transcript ?? lastCapturedTranscript
         ).trim();
         if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
           processStartedAtRef.current = null;
+          setActiveQuestionMs(null);
           setTurnPhase('idle');
           setIsThinking(false);
-          setStreamingReply('');
-          setLiveTranscript('');
-          liveTranscriptRef.current = '';
           return;
         }
 
         commitUserTranscript(finalTranscript || 'Comando de voz');
-        setLiveTranscript('');
-        liveTranscriptRef.current = '';
 
         await applyThinkResponse(doneResult, activeUid, {
           skipVisualApply: appliedPreview,
@@ -1405,25 +1247,58 @@ export default function App() {
         });
       } catch (err) {
         processStartedAtRef.current = null;
-        setTurnPhase('idle');
+        setActiveQuestionMs(null);
         setIsThinking(false);
-        setStreamingReply('');
-        setLiveTranscript('');
-        liveTranscriptRef.current = '';
+        const errText =
+          err instanceof Error
+            ? err.message
+            : 'Ocorreu um erro ao processar sua pergunta.';
         console.error('Erro no processamento de voz:', err);
+        setSideMicNotice(errText.slice(0, 90));
+        const errMsg: ConversationMessage = {
+          id: generateSafeId('r'),
+          role: 'robot',
+          text: errText,
+          hasArtifact: false,
+          createdAtMs: Date.now(),
+        };
+        setMessages((prev) => [...prev, errMsg]);
+        setActiveTab('response');
+        setWorkspaceOpen(true);
+
+        if (speakerEnabledRef.current) {
+          setTurnPhase('speaking');
+          setIsSpeaking(true);
+          try {
+            await playAudioRef.current(null, errText.slice(0, 180));
+          } finally {
+            setIsSpeaking(false);
+            setTurnPhase('idle');
+          }
+        } else {
+          setTurnPhase('idle');
+        }
       }
     },
-    [
-      applyThinkResponse,
-      consumeSearchQuota,
-      fetchThinkStream,
-      handleSpeculativeCancel,
-    ],
+    [applyThinkResponse, consumeSearchQuota, fetchThinkStream],
   );
 
   // Derive Jhon visual activity state & strict turn-taking gate
   const [micActiveFlag, setMicActiveFlag] = useState(true);
-  const isTurnBusy = turnPhase !== 'idle' || isThinking || isSpeaking;
+  const modalBlockingMainMic =
+    adminModalOpen ||
+    (authChecked &&
+      !standaloneSiteId &&
+      (!isAuthorizedUser(user) || (!profileLoading && !userProfile))) ||
+    paywallOpen ||
+    Boolean(
+      isAuthorizedUser(user) &&
+        platformUser?.isBlocked &&
+        !adminUnlocked &&
+        !isOwnerAdmin,
+    );
+  const isTurnBusy =
+    turnPhase !== 'idle' || isThinking || isSpeaking || modalBlockingMainMic;
   const activityState: RobotActivityState = isSpeaking
     ? 'speaking'
     : isThinking
@@ -1441,8 +1316,6 @@ export default function App() {
     micPaused,
     autoStandbyEnabled,
     isHearingSpeech,
-    isWaitingSpeechEnd,
-    liveSpeechDurationMs,
     audioLevelRef,
     toggleMic,
     wakeMic,
@@ -1455,17 +1328,15 @@ export default function App() {
   } = useRobotVoice({
     activityState,
     isTurnBusy,
+    apiInCooldown:
+      preferredEngine === 'backup-kb' ||
+      apiRouterStatus?.mode === 'backup-kb' ||
+      Boolean(apiRouterStatus?.manualBankOnly),
     onSpeechCaptured: handleSpeechCaptured,
-    onSpeechProgress: handleSpeechProgress,
-    onSpeculativeStart: handleSpeculativeStart,
-    onSpeculativeCancel: handleSpeculativeCancel,
   });
 
-  const [sideMicNotice, setSideMicNotice] = useState<string | null>(
-    'Só fala ativado • Ordem organizada por turno',
-  );
+  const [sideMicNotice, setSideMicNotice] = useState<string | null>(null);
   const sideMicNoticeTimerRef = useRef<number | null>(null);
-  const prevMicPausedRef = useRef<boolean>(false);
 
   useEffect(() => {
     return () => {
@@ -1482,22 +1353,8 @@ export default function App() {
     }
     sideMicNoticeTimerRef.current = window.setTimeout(() => {
       setSideMicNotice(null);
-    }, 3800);
+    }, 2600);
   }, []);
-
-  useEffect(() => {
-    if (
-      prevMicPausedRef.current &&
-      !micPaused &&
-      micEnabled &&
-      micReady &&
-      !micStandby &&
-      turnPhase === 'idle'
-    ) {
-      showSideNotice('Microfone reativado • Pode fazer sua próxima pergunta');
-    }
-    prevMicPausedRef.current = micPaused;
-  }, [micEnabled, micPaused, micReady, micStandby, showSideNotice, turnPhase]);
 
   const handleSideMicClick = useCallback(() => {
     if (isSpeaking) {
@@ -1813,24 +1670,25 @@ export default function App() {
             <span>{platformConfig.adminOwnerName}</span>
           </button>
 
-          {/* Live Real-Time Speech, Ordered Turn Status, Timers & Streaming Response HUD */}
+          {/* Calm Sequential Turn & Timing Summary (updates only when question finishes or response is processed) */}
           {isHearingSpeech ||
           isThinking ||
           isSpeaking ||
           turnPhase !== 'idle' ||
-          liveTranscript ||
-          streamingReply ||
           lastTurnTiming ? (
             <div
               role="status"
               aria-live="polite"
-              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2.5 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.24)] text-left pointer-events-none"
+              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 {isHearingSpeech ? (
                   <span className="font-semibold text-emerald-300">
-                    Pergunta:{' '}
-                    {(liveSpeechDurationMs / 1000).toFixed(1).replace('.', ',')}s
+                    Ouvindo sua pergunta no microfone...
+                  </span>
+                ) : activeQuestionMs !== null ? (
+                  <span className="font-semibold text-emerald-300">
+                    Pergunta: {(activeQuestionMs / 1000).toFixed(2).replace('.', ',')}s
                   </span>
                 ) : lastTurnTiming?.questionMs ? (
                   <span className="font-semibold text-emerald-300">
@@ -1842,21 +1700,17 @@ export default function App() {
                   </span>
                 ) : (
                   <span className="font-semibold text-sky-300">
-                    {platformConfig.robotName} Tempo Real
+                    {platformConfig.robotName}
                   </span>
                 )}
 
-                {turnPhase === 'speaking' || isSpeaking ? (
-                  <span className="font-semibold text-amber-300">
-                    Falando resposta • Mic desligado
+                {isHearingSpeech ? (
+                  <span className="font-medium text-slate-300">
+                    Aguardando finalizar
                   </span>
-                ) : turnPhase === 'delivering' ? (
-                  <span className="font-semibold text-emerald-300">
-                    Tarefa entregue • Mic pausado
-                  </span>
-                ) : isThinking || turnPhase === 'processing' ? (
+                ) : turnPhase === 'processing' || isThinking ? (
                   <span className="font-semibold text-sky-300">
-                    Processando: {(liveProcessMs / 1000).toFixed(2).replace('.', ',')}s • Mic pausado
+                    Processando resposta...
                   </span>
                 ) : lastTurnTiming ? (
                   <span className="font-semibold text-sky-200">
@@ -1868,23 +1722,6 @@ export default function App() {
                   </span>
                 ) : null}
               </div>
-
-              {liveTranscript ? (
-                <p className="text-[11px] text-emerald-200 mt-1 leading-snug line-clamp-2">
-                  <span className="font-semibold text-emerald-300">
-                    Tempo real:{' '}
-                  </span>
-                  {liveTranscript}
-                </p>
-              ) : null}
-              {streamingReply ? (
-                <p className="text-xs text-sky-100 mt-1 leading-snug line-clamp-3">
-                  <span className="font-semibold text-sky-300">
-                    {platformConfig.robotName}:{' '}
-                  </span>
-                  {streamingReply}
-                </p>
-              ) : null}
             </div>
           ) : null}
 
@@ -1913,51 +1750,51 @@ export default function App() {
                     !micEnabled
                       ? 'bg-slate-400'
                       : micPaused || isTurnBusy
-                        ? 'bg-amber-400 animate-pulse'
+                        ? 'bg-amber-400'
                         : micStandby
                           ? 'bg-amber-400'
                           : isHearingSpeech
-                            ? 'bg-emerald-300 animate-ping'
+                            ? 'bg-emerald-300'
                             : micReady
-                              ? 'bg-emerald-400 animate-pulse'
-                              : 'bg-amber-400 animate-pulse'
+                              ? 'bg-emerald-400'
+                              : 'bg-amber-400'
                   }`}
                 />
                 <span>
                   {!micEnabled
                     ? 'Microfone desativado'
-                    : turnPhase === 'speaking' || isSpeaking
-                      ? 'Mic desligado (Jhon falando)'
-                      : turnPhase === 'delivering'
-                        ? 'Mic pausado (Entregando tarefa)'
+                    : adminModalOpen
+                      ? 'Mic principal em pausa'
+                      : turnPhase === 'speaking' || isSpeaking
+                        ? 'Mic desligado (Jhon falando)'
                         : micPaused || isTurnBusy
                           ? 'Mic pausado (Processando)'
                           : micStandby
                             ? 'Em repouso (sem conflito)'
-                            : highSensitivity
-                              ? 'Só fala ativado'
-                              : 'Modo padrão'}
+                            : isHearingSpeech
+                              ? 'Ouvindo pergunta...'
+                              : highSensitivity
+                                ? 'Só fala ativado'
+                                : 'Modo padrão'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
                 {!micEnabled
                   ? 'Liberado p/ outros apps • Toque em Ativar'
-                  : turnPhase === 'speaking' || isSpeaking
-                    ? 'O microfone será reativado automaticamente após o fim da fala'
-                    : turnPhase === 'delivering'
-                      ? 'Resposta e tarefa entregues • Preparando fala...'
+                  : adminModalOpen
+                    ? 'Painel Administrador usando microfone de config'
+                    : turnPhase === 'speaking' || isSpeaking
+                      ? 'Reativa após Jhon concluir a fala'
                       : micPaused || isTurnBusy
-                        ? 'Processando sua pergunta em ordem organizada...'
+                        ? 'Processando resposta e tarefa...'
                         : isHearingSpeech
-                          ? isWaitingSpeechEnd
-                            ? 'Aguardando você terminar de falar...'
-                            : 'Observando com atenção... pode falar tudo'
+                          ? 'Fale sua pergunta até terminar'
                           : sideMicNotice
                             ? sideMicNotice
                             : micStandby
-                              ? 'Mic liberado p/ outros apps • Toque, volte ou mexa p/ ativar'
+                              ? 'Mic liberado p/ outros apps • Toque p/ ativar'
                               : micReady
-                                ? 'Pronto na fila • Escuta organizada por turno'
+                                ? 'Microfone pronto para nova pergunta'
                                 : 'Toque para permitir áudio'}
               </p>
               <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
@@ -2207,6 +2044,7 @@ export default function App() {
             setPaywallReason(reason);
             setPaywallOpen(true);
           }}
+          apiRouterStatus={apiRouterStatus}
         />
 
         {/* Mandatory Google Sign-In & Firebase User Registration Modal */}
@@ -2264,6 +2102,10 @@ export default function App() {
             handleSelectPublishedSite(site, 'admin');
           }}
           onDeleteSite={handleDeletePublishedSite}
+          apiRouterStatus={apiRouterStatus}
+          preferredEngine={preferredEngine}
+          onSwitchRobotEngine={handleSwitchRobotEngine}
+          onRefreshApiStatus={refreshApiRouterStatus}
         />
       </main>
     </div>
