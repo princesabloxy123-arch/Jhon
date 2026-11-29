@@ -82,6 +82,7 @@ import type {
 } from './types/hologram';
 
 interface ThinkApiResponse {
+  transcript?: string;
   replyText?: string;
   audioBase64?: string | null;
   workspaceArtifact?: {
@@ -117,6 +118,11 @@ export default function App() {
     const raw = new URLSearchParams(window.location.search).get('site');
     return raw && /^[a-zA-Z0-9_-]{1,128}$/.test(raw) ? raw : null;
   });
+  const [editSiteId] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const raw = new URLSearchParams(window.location.search).get('edit');
+    return raw && /^[a-zA-Z0-9_-]{1,128}$/.test(raw) ? raw : null;
+  });
   const [standaloneSite, setStandaloneSite] = useState<PublishedSite | null>(
     null,
   );
@@ -134,12 +140,14 @@ export default function App() {
   const [artifacts, setArtifacts] = useState<WorkspaceArtifact[]>([]);
   const [publishedSites, setPublishedSites] = useState<PublishedSite[]>([]);
   const [tasks, setTasks] = useState<AssistantTask[]>([]);
-  const [activeSiteId, setActiveSiteId] = useState<string | null>(null);
+  const [activeSiteId, setActiveSiteId] = useState<string | null>(editSiteId);
   const [currentArtifact, setCurrentArtifact] =
     useState<WorkspaceArtifact | null>(null);
-  const [workspaceOpen, setWorkspaceOpen] = useState(false);
+  const [workspaceOpen, setWorkspaceOpen] = useState(Boolean(editSiteId));
   const [floatingMode, setFloatingMode] = useState(true);
-  const [activeTab, setActiveTab] = useState<WorkspaceTabMode>('preview');
+  const [activeTab, setActiveTab] = useState<WorkspaceTabMode>(
+    editSiteId ? 'admin' : 'response',
+  );
   const [previewSubMode, setPreviewSubMode] = useState<PreviewSubMode>('site');
   const [isThinking, setIsThinking] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -193,6 +201,15 @@ export default function App() {
   const playAudioRef = useRef<
     (audioBase64: string | null, fallbackText: string) => Promise<void>
   >(async () => {});
+  const publishSiteRef = useRef<
+    ((params: {
+      id?: string;
+      title: string;
+      category: string;
+      htmlContent: string;
+      adminConfig: AdminConfig;
+    }) => Promise<PublishedSite>) | null
+  >(null);
 
   useEffect(() => {
     messagesRef.current = messages;
@@ -285,6 +302,33 @@ export default function App() {
       active = false;
     };
   }, [standaloneSiteId]);
+
+  // If opened via /?edit=<siteId>, hydrate site into Dashboard if not yet in list
+  useEffect(() => {
+    if (!editSiteId || standaloneSiteId) return;
+    let active = true;
+    (async () => {
+      let found: PublishedSite | null = loadSiteLocalFallback(editSiteId);
+      if (!found) {
+        try {
+          found = await getPublishedSiteById(editSiteId);
+        } catch {
+          // Ignore network error
+        }
+      }
+      if (active && found) {
+        setPublishedSites((prev) =>
+          prev.some((s) => s.id === found!.id) ? prev : [found!, ...prev],
+        );
+        setActiveSiteId(found.id);
+        setActiveTab('admin');
+        setWorkspaceOpen(true);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [editSiteId, standaloneSiteId]);
 
   // Listen for Firebase Auth & sync per-user Firestore profile, memory, tasks, platform user & sites
   useEffect(() => {
@@ -549,6 +593,142 @@ export default function App() {
     return true;
   }, []);
 
+  const applyThinkResponse = useCallback(
+    async (data: ThinkApiResponse, activeUid: string | null) => {
+      const replyText =
+        data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
+
+      let savedArtifact: WorkspaceArtifact | null = null;
+      let handledTab = false;
+
+      if (data.citySearchResult) {
+        if (data.citySearchResult.quotaExceeded) {
+          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+        } else {
+          setCitySearch(data.citySearchResult);
+          setActiveTab('preview');
+          setPreviewSubMode('photos');
+          setWorkspaceOpen(true);
+          handledTab = true;
+        }
+      }
+
+      if (data.workspaceArtifact) {
+        savedArtifact = {
+          id: generateSafeId('art'),
+          title: data.workspaceArtifact.title,
+          mode: data.workspaceArtifact.mode,
+          htmlContent: data.workspaceArtifact.htmlContent,
+          codeOrTerminal: data.workspaceArtifact.codeOrTerminal,
+          summary: data.workspaceArtifact.summary,
+          links: data.workspaceArtifact.links ?? [],
+          createdAtMs: Date.now(),
+        };
+
+        setCurrentArtifact(savedArtifact);
+        setArtifacts((prev) => [savedArtifact!, ...prev]);
+
+        if (savedArtifact.htmlContent && publishSiteRef.current) {
+          try {
+            const autoSite = await publishSiteRef.current({
+              title: savedArtifact.title,
+              category: 'Criado por Jhon',
+              htmlContent: savedArtifact.htmlContent,
+              adminConfig: {
+                businessName: savedArtifact.title,
+                headline: savedArtifact.title,
+                subheadline:
+                  savedArtifact.summary?.slice(0, 240) ||
+                  'Projeto personalizado gerado por Jhon',
+                primaryColor: '#38bdf8',
+                contactInfo: platformConfigRef.current.adminWhatsapp || '',
+                footerText: `${savedArtifact.title} • Configurável na Dashboard Jhon`,
+                modules: ['Personalizado IA', 'Link Editável', 'Dashboard Ativa'],
+              },
+            });
+            setActiveSiteId(autoSite.id);
+          } catch {
+            setActiveSiteId(null);
+          }
+          setPreviewSubMode('site');
+          setActiveTab('preview');
+        } else {
+          setActiveSiteId(null);
+          setPreviewSubMode('site');
+          setActiveTab(
+            savedArtifact.mode === 'document' ? 'response' : savedArtifact.mode,
+          );
+        }
+        setWorkspaceOpen(true);
+        handledTab = true;
+
+        if (activeUid) {
+          void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
+            console.error(e),
+          );
+        }
+      } else if (data.action === 'open_gps') {
+        setActiveTab('preview');
+        setPreviewSubMode('gps');
+        setWorkspaceOpen(true);
+        handledTab = true;
+      } else if (data.action === 'open_photos') {
+        setActiveTab('preview');
+        setPreviewSubMode('photos');
+        setWorkspaceOpen(true);
+        handledTab = true;
+      } else if (data.action === 'open_memory') {
+        setActiveTab('memory');
+        setWorkspaceOpen(true);
+        handledTab = true;
+      } else if (data.action === 'open_templates') {
+        setActiveTab('templates');
+        setWorkspaceOpen(true);
+        handledTab = true;
+      } else if (data.action === 'open_studio') {
+        setActiveTab('studio');
+        setWorkspaceOpen(true);
+        handledTab = true;
+      } else if (data.action === 'close_workspace') {
+        setWorkspaceOpen(false);
+        handledTab = true;
+      }
+
+      const robotMsg: ConversationMessage = {
+        id: generateSafeId('r'),
+        role: 'robot',
+        text: replyText,
+        hasArtifact: Boolean(savedArtifact),
+        artifactId: savedArtifact?.id,
+        createdAtMs: Date.now(),
+      };
+
+      setMessages((prev) => [...prev, robotMsg]);
+      if (activeUid) {
+        void saveConversationTurnToDb(activeUid, robotMsg).catch((e) =>
+          console.error(e),
+        );
+      }
+
+      // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
+      setIsThinking(false);
+      if (!handledTab) {
+        setActiveTab('response');
+        setWorkspaceOpen(true);
+      }
+
+      if (speakerEnabledRef.current) {
+        setIsSpeaking(true);
+        try {
+          await playAudioRef.current(data.audioBase64 ?? null, replyText);
+        } finally {
+          setIsSpeaking(false);
+        }
+      }
+    },
+    [],
+  );
+
   const processUserPrompt = useCallback(
     async (userText: string) => {
       const cleanText = userText.trim();
@@ -579,7 +759,7 @@ export default function App() {
       }
 
       try {
-        const historyPayload = messagesRef.current.slice(-16).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-10).map((m) => ({
           role: m.role,
           text: m.text,
         }));
@@ -600,143 +780,120 @@ export default function App() {
           }),
         });
 
-      const data = (await res.json()) as ThinkApiResponse;
-      if (!res.ok) {
-        throw new Error(data.error || 'Erro ao processar resposta de Jhon.');
-      }
-
-      const replyText =
-        data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
-
-      let savedArtifact: WorkspaceArtifact | null = null;
-      if (data.citySearchResult) {
-        if (data.citySearchResult.quotaExceeded) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        } else {
-          setCitySearch(data.citySearchResult);
-          setActiveTab('preview');
-          setPreviewSubMode('photos');
-          setWorkspaceOpen(true);
+        const data = (await res.json()) as ThinkApiResponse;
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao processar resposta de Jhon.');
         }
-      }
 
-      if (data.workspaceArtifact) {
-        savedArtifact = {
-          id: generateSafeId('art'),
-          title: data.workspaceArtifact.title,
-          mode: data.workspaceArtifact.mode,
-          htmlContent: data.workspaceArtifact.htmlContent,
-          codeOrTerminal: data.workspaceArtifact.codeOrTerminal,
-          summary: data.workspaceArtifact.summary,
-          links: data.workspaceArtifact.links ?? [],
+        await applyThinkResponse(data, activeUid);
+      } catch (err) {
+        setIsThinking(false);
+        const errText =
+          err instanceof Error
+            ? err.message
+            : 'Ocorreu um erro ao processar sua solicitação.';
+        const errMsg: ConversationMessage = {
+          id: generateSafeId('r'),
+          role: 'robot',
+          text: errText,
+          hasArtifact: false,
           createdAtMs: Date.now(),
         };
-
-        setActiveSiteId(null);
-        setCurrentArtifact(savedArtifact);
-        setArtifacts((prev) => [savedArtifact!, ...prev]);
-        setPreviewSubMode('site');
-        setActiveTab(savedArtifact.mode);
-        setWorkspaceOpen(true);
-
-        if (activeUid) {
-          void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
-            console.error(e),
-          );
-        }
-      } else if (data.action === 'open_gps') {
-        setActiveTab('preview');
-        setPreviewSubMode('gps');
-        setWorkspaceOpen(true);
-      } else if (data.action === 'open_photos') {
-        setActiveTab('preview');
-        setPreviewSubMode('photos');
-        setWorkspaceOpen(true);
-      } else if (data.action === 'open_memory') {
-        setActiveTab('memory');
-        setWorkspaceOpen(true);
-      } else if (data.action === 'open_templates') {
-        setActiveTab('templates');
-        setWorkspaceOpen(true);
-      } else if (data.action === 'open_studio') {
-        setActiveTab('studio');
-        setWorkspaceOpen(true);
-      } else if (data.action === 'close_workspace') {
-        setWorkspaceOpen(false);
-      }
-
-      const robotMsg: ConversationMessage = {
-        id: generateSafeId('r'),
-        role: 'robot',
-        text: replyText,
-        hasArtifact: Boolean(savedArtifact),
-        artifactId: savedArtifact?.id,
-        createdAtMs: Date.now(),
-      };
-
-      setMessages((prev) => [...prev, robotMsg]);
-      if (activeUid) {
-        void saveConversationTurnToDb(activeUid, robotMsg).catch((e) =>
-          console.error(e),
-        );
-      }
-
-      setIsThinking(false);
-      if (speakerEnabledRef.current) {
-        setIsSpeaking(true);
-        try {
-          await playAudioRef.current(data.audioBase64 ?? null, replyText);
-        } finally {
-          setIsSpeaking(false);
+        setMessages((prev) => [...prev, errMsg]);
+        if (speakerEnabledRef.current) {
+          setIsSpeaking(true);
+          try {
+            await playAudioRef.current(null, errText);
+          } finally {
+            setIsSpeaking(false);
+          }
         }
       }
-    } catch (err) {
-      setIsThinking(false);
-      const errText =
-        err instanceof Error
-          ? err.message
-          : 'Ocorreu um erro ao processar sua solicitação.';
-      const errMsg: ConversationMessage = {
-        id: generateSafeId('r'),
-        role: 'robot',
-        text: errText,
-        hasArtifact: false,
-        createdAtMs: Date.now(),
-      };
-      setMessages((prev) => [...prev, errMsg]);
-      if (speakerEnabledRef.current) {
-        setIsSpeaking(true);
-        try {
-          await playAudioRef.current(null, errText);
-        } finally {
-          setIsSpeaking(false);
-        }
-      }
-    }
-  }, [consumeSearchQuota]);
+    },
+    [applyThinkResponse, consumeSearchQuota],
+  );
 
   const handleSpeechCaptured = useCallback(
     async (audioBase64: string, mimeType: string) => {
+      if (
+        platformUserRef.current?.isBlocked &&
+        !adminUnlockedRef.current &&
+        !isOwnerAdminRef.current
+      ) {
+        return;
+      }
+      if (!isPackageUnlockedRef.current) {
+        const used =
+          platformUserRef.current?.searchCount ?? localSearchCountRef.current;
+        const maxFree = platformConfigRef.current.maxFreeSearches || 10;
+        if (used >= maxFree) {
+          setPaywallReason('search_limit');
+          setPaywallOpen(true);
+          return;
+        }
+      }
+
       setIsThinking(true);
       try {
-        const res = await fetch('/api/robot/transcribe', {
+        const historyPayload = messagesRef.current.slice(-10).map((m) => ({
+          role: m.role,
+          text: m.text,
+        }));
+
+        const res = await fetch('/api/robot/think', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ audioBase64, mimeType }),
+          body: JSON.stringify({
+            audioBase64,
+            mimeType,
+            history: historyPayload,
+            speak: speakerEnabledRef.current,
+            userLocation: userLocationRef.current ?? undefined,
+            robotConfig: {
+              robotName: platformConfigRef.current.robotName,
+              robotPersonalityPrompt:
+                platformConfigRef.current.robotPersonalityPrompt,
+            },
+          }),
         });
-        const data = (await res.json()) as { text?: string; error?: string };
-        const transcript = (data.text ?? '').trim();
+
+        const data = (await res.json()) as ThinkApiResponse;
+        if (!res.ok) {
+          throw new Error(data.error || 'Erro ao processar fala com Jhon.');
+        }
+
+        const transcript = (data.transcript ?? '').trim();
         if (!transcript) {
           setIsThinking(false);
           return;
         }
-        await processUserPrompt(transcript);
+
+        void consumeSearchQuota();
+
+        const activeUid = isAuthorizedUser(userRef.current)
+          ? userRef.current.uid
+          : null;
+        const userMsg: ConversationMessage = {
+          id: generateSafeId('u'),
+          role: 'user',
+          text: transcript,
+          hasArtifact: false,
+          createdAtMs: Date.now(),
+        };
+        setMessages((prev) => [...prev, userMsg]);
+        if (activeUid) {
+          void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
+            console.error(e),
+          );
+        }
+
+        await applyThinkResponse(data, activeUid);
       } catch (err) {
         setIsThinking(false);
-        console.error('Erro na transcrição:', err);
+        console.error('Erro no processamento de voz:', err);
       }
     },
-    [processUserPrompt],
+    [applyThinkResponse, consumeSearchQuota],
   );
 
   // Derive Jhon visual activity state
@@ -754,9 +911,15 @@ export default function App() {
     highSensitivity,
     speakerEnabled,
     micReady,
+    micStandby,
+    autoStandbyEnabled,
     isHearingSpeech,
+    isWaitingSpeechEnd,
     audioLevelRef,
     toggleMic,
+    wakeMic,
+    finishSpeakingNow,
+    toggleAutoStandby,
     toggleHighSensitivity,
     toggleSpeaker,
     playRobotAudio,
@@ -766,7 +929,7 @@ export default function App() {
   });
 
   const [sideMicNotice, setSideMicNotice] = useState<string | null>(
-    'Só fala ativado • Sensibilidade ampliada',
+    'Só fala ativado • Libera mic ao sair ou após 25s',
   );
   const sideMicNoticeTimerRef = useRef<number | null>(null);
 
@@ -778,25 +941,41 @@ export default function App() {
     };
   }, []);
 
-  const handleSideMicClick = useCallback(() => {
-    const nextBoost = !micEnabled || !highSensitivity;
-    toggleHighSensitivity();
-    setSideMicNotice(
-      nextBoost
-        ? 'Só fala ativado • Sensibilidade aumentada (3.2x)'
-        : 'Sensibilidade padrão do microfone',
-    );
+  const showSideNotice = useCallback((msg: string) => {
+    setSideMicNotice(msg);
     if (sideMicNoticeTimerRef.current) {
       window.clearTimeout(sideMicNoticeTimerRef.current);
     }
     sideMicNoticeTimerRef.current = window.setTimeout(() => {
       setSideMicNotice(null);
-    }, 4000);
-  }, [micEnabled, highSensitivity, toggleHighSensitivity]);
+    }, 3800);
+  }, []);
+
+  const handleSideMicClick = useCallback(() => {
+    if (!micEnabled || micStandby) {
+      wakeMic();
+      showSideNotice('Microfone reativado na aba • Só fala (3.2x)');
+      return;
+    }
+    const nextBoost = !highSensitivity;
+    toggleHighSensitivity();
+    showSideNotice(
+      nextBoost
+        ? 'Só fala ativado • Sensibilidade aumentada (3.2x)'
+        : 'Sensibilidade padrão do microfone',
+    );
+  }, [
+    highSensitivity,
+    micEnabled,
+    micStandby,
+    showSideNotice,
+    toggleHighSensitivity,
+    wakeMic,
+  ]);
 
   useEffect(() => {
-    setMicActiveFlag(micEnabled && micReady);
-  }, [micEnabled, micReady]);
+    setMicActiveFlag(micEnabled && micReady && !micStandby);
+  }, [micEnabled, micReady, micStandby]);
 
   useEffect(() => {
     speakerEnabledRef.current = speakerEnabled;
@@ -876,6 +1055,10 @@ export default function App() {
     },
     [publishedSites],
   );
+
+  useEffect(() => {
+    publishSiteRef.current = handlePublishSite;
+  }, [handlePublishSite]);
 
   const handleSelectPublishedSite = useCallback(
     (site: PublishedSite, targetTab: WorkspaceTabMode = 'preview') => {
@@ -986,13 +1169,13 @@ export default function App() {
           className="w-full h-full border-0"
         />
         <a
-          href="/"
-          title="Abrir Painel Admin no Jhon"
-          aria-label="Abrir Painel Admin no Jhon"
-          className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-[#070d1c]/90 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-lg backdrop-blur"
+          href={`/?edit=${encodeURIComponent(standaloneSite.id)}`}
+          title="Configurar este Link na Dashboard do Jhon"
+          aria-label="Configurar este Link na Dashboard do Jhon"
+          className="fixed bottom-4 right-4 z-30 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-[#070d1c]/90 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-lg backdrop-blur"
         >
           <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Admin Jhon</span>
+          <span>Configurar Link (Dashboard)</span>
         </a>
       </main>
     );
@@ -1060,76 +1243,153 @@ export default function App() {
             <span>{platformConfig.adminOwnerName}</span>
           </button>
 
-          {/* Side High-Sensitivity Voice Microphone Beside Robot ("Só fala ativado") */}
+          {/* Side Voice & Conflict-Free Auto-Standby Controls Beside Robot */}
           <div className="absolute right-4 sm:right-7 top-1/2 -translate-y-1/2 z-20 flex flex-col items-end gap-2.5">
-            {(micEnabled && highSensitivity) || sideMicNotice ? (
-              <div
-                role="status"
-                aria-live="polite"
-                className={`px-3 py-1.5 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all ${
-                  micEnabled && highSensitivity
-                    ? isHearingSpeech
-                      ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
-                      : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
-                    : 'bg-[#070d1c]/90 border-white/15 text-slate-300'
-                }`}
-              >
-                <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      micEnabled && highSensitivity
-                        ? isHearingSpeech
+            <div
+              role="status"
+              aria-live="polite"
+              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[240px] ${
+                !micEnabled
+                  ? 'bg-[#070d1c]/90 border-white/15 text-slate-300'
+                  : micStandby
+                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.2)]'
+                    : highSensitivity
+                      ? isHearingSpeech
+                        ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
+                        : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                      : 'bg-[#070d1c]/90 border-sky-400/40 text-sky-100'
+              }`}
+            >
+              <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
+                <span
+                  className={`w-2 h-2 rounded-full ${
+                    !micEnabled
+                      ? 'bg-slate-400'
+                      : micStandby
+                        ? 'bg-amber-400'
+                        : isHearingSpeech
                           ? 'bg-emerald-300 animate-ping'
                           : micReady
                             ? 'bg-emerald-400 animate-pulse'
                             : 'bg-amber-400 animate-pulse'
-                        : 'bg-slate-400'
-                    }`}
-                  />
-                  <span>
-                    {micEnabled && highSensitivity
-                      ? 'Só fala ativado'
-                      : 'Modo padrão'}
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-300 mt-0.5">
-                  {sideMicNotice
-                    ? sideMicNotice
-                    : micEnabled && highSensitivity
-                      ? isHearingSpeech
-                        ? 'Ouvindo você com ganho 3.2x...'
-                        : micReady
-                          ? 'Alta sensibilidade ativa'
-                          : 'Toque para permitir áudio'
-                      : 'Toque para aumentar sensibilidade'}
-                </p>
+                  }`}
+                />
+                <span>
+                  {!micEnabled
+                    ? 'Microfone desativado'
+                    : micStandby
+                      ? 'Em repouso (sem conflito)'
+                      : highSensitivity
+                        ? 'Só fala ativado'
+                        : 'Modo padrão'}
+                </span>
               </div>
-            ) : null}
+              <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
+                {isHearingSpeech
+                  ? isWaitingSpeechEnd
+                    ? 'Aguardando você terminar de falar...'
+                    : 'Observando com atenção... pode falar tudo'
+                  : sideMicNotice
+                    ? sideMicNotice
+                    : !micEnabled
+                      ? 'Liberado p/ outros apps • Toque em Ativar'
+                      : micStandby
+                        ? 'Mic liberado p/ outros apps • Toque, volte ou mexa p/ ativar'
+                        : micReady
+                          ? 'Ativo na aba • Escuta completa até você terminar'
+                          : 'Toque para permitir áudio'}
+              </p>
+              <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
+                {isHearingSpeech ? (
+                  <button
+                    type="button"
+                    onClick={finishSpeakingNow}
+                    className="px-2 py-0.5 rounded-md border border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/40 text-[10px] font-medium transition-colors"
+                  >
+                    Responder agora
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!micEnabled || micStandby) {
+                      wakeMic();
+                      showSideNotice('Microfone ativado manualmente');
+                    } else {
+                      toggleMic();
+                      showSideNotice('Microfone desligado manualmente');
+                    }
+                  }}
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
+                    !micEnabled || micStandby
+                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35'
+                      : 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/30'
+                  }`}
+                >
+                  {!micEnabled ? 'Ativar' : micStandby ? 'Reativar' : 'Desativar'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    toggleAutoStandby();
+                    showSideNotice(
+                      autoStandbyEnabled
+                        ? 'Modo contínuo manual (sem auto-repouso)'
+                        : 'Auto-repouso ativo: libera mic após 25s',
+                    );
+                  }}
+                  title="Alternar liberação automática do microfone após 25s sem fala"
+                  className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
+                    autoStandbyEnabled
+                      ? 'bg-sky-500/20 border-sky-400/45 text-sky-200 hover:bg-sky-500/30'
+                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                  }`}
+                >
+                  {autoStandbyEnabled ? 'Auto 25s' : 'Manual'}
+                </button>
+              </div>
+            </div>
 
             <button
               type="button"
               onClick={handleSideMicClick}
-              aria-pressed={micEnabled && highSensitivity}
+              aria-pressed={micEnabled && !micStandby && highSensitivity}
               aria-label={
-                micEnabled && highSensitivity
-                  ? 'Microfone só fala ativado com alta sensibilidade'
-                  : 'Ativar microfone só fala com alta sensibilidade'
+                !micEnabled
+                  ? 'Ativar microfone manualmente'
+                  : micStandby
+                    ? 'Microfone em repouso sem conflito — toque para reativar'
+                    : highSensitivity
+                      ? 'Microfone só fala ativado com alta sensibilidade'
+                      : 'Ativar microfone só fala com alta sensibilidade'
               }
-              title="Só fala ativado — aumenta a sensibilidade do microfone para ouvir melhor"
+              title="Só fala ativado — libera automaticamente ao sair da aba ou após 25s de silêncio"
               className={`relative w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                micEnabled && highSensitivity
-                  ? isHearingSpeech
-                    ? 'bg-emerald-400/30 border-emerald-300 text-white scale-110 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
-                    : 'bg-[#070d1c]/92 border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_24px_rgba(16,185,129,0.35)]'
-                  : 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
+                !micEnabled
+                  ? 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
+                  : micStandby
+                    ? 'bg-[#070d1c]/90 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_20px_rgba(251,191,36,0.28)]'
+                    : highSensitivity
+                      ? isHearingSpeech
+                        ? 'bg-emerald-400/30 border-emerald-300 text-white scale-110 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
+                        : 'bg-[#070d1c]/92 border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_24px_rgba(16,185,129,0.35)]'
+                      : 'bg-[#070d1c]/88 border-sky-400/45 text-sky-300 hover:text-white hover:border-emerald-400/45'
               }`}
             >
-              <Mic className="w-6 h-6" aria-hidden="true" />
+              {micEnabled ? (
+                <Mic className="w-6 h-6" aria-hidden="true" />
+              ) : (
+                <MicOff className="w-6 h-6" aria-hidden="true" />
+              )}
               <AudioLines
                 className={`w-3.5 h-3.5 absolute -bottom-0.5 -right-0.5 rounded-full p-0.5 ${
-                  micEnabled && highSensitivity
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-700 text-slate-200'
+                  !micEnabled
+                    ? 'bg-slate-700 text-slate-300'
+                    : micStandby
+                      ? 'bg-amber-400 text-slate-950'
+                      : highSensitivity
+                        ? 'bg-emerald-500 text-slate-950'
+                        : 'bg-slate-700 text-slate-200'
                 }`}
                 aria-hidden="true"
               />
@@ -1150,25 +1410,29 @@ export default function App() {
             <button
               type="button"
               onClick={toggleMic}
-              aria-pressed={micEnabled}
+              aria-pressed={micEnabled && !micStandby}
               aria-label={
-                micEnabled
-                  ? micReady
-                    ? 'Desativar microfone'
-                    : 'Permitir e ativar microfone'
-                  : 'Ativar microfone'
+                !micEnabled
+                  ? 'Ativar microfone manualmente'
+                  : micStandby
+                    ? 'Reativar microfone'
+                    : micReady
+                      ? 'Desativar microfone manualmente'
+                      : 'Permitir e ativar microfone'
               }
               className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 micEnabled
-                  ? isHearingSpeech
-                    ? 'bg-sky-400/28 border-sky-300 text-white scale-105 shadow-[0_0_28px_rgba(56,189,248,0.65)]'
-                    : micReady
-                      ? 'bg-[#070d1c]/88 border-sky-400/50 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]'
-                      : 'bg-[#070d1c]/88 border-amber-400/55 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
+                  ? micStandby
+                    ? 'bg-[#070d1c]/88 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
+                    : isHearingSpeech
+                      ? 'bg-sky-400/28 border-sky-300 text-white scale-105 shadow-[0_0_28px_rgba(56,189,248,0.65)]'
+                      : micReady
+                        ? 'bg-[#070d1c]/88 border-sky-400/50 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.28)]'
+                        : 'bg-[#070d1c]/88 border-amber-400/55 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
                   : 'bg-[#070d1c]/85 border-white/15 text-slate-400 hover:text-slate-200 hover:border-white/30'
               }`}
             >
-              {micEnabled ? (
+              {micEnabled && !micStandby ? (
                 <Mic className="w-6 h-6" aria-hidden="true" />
               ) : (
                 <MicOff className="w-6 h-6" aria-hidden="true" />

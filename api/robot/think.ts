@@ -4,6 +4,8 @@ interface ReqLike {
   method?: string;
   body?: {
     message?: unknown;
+    audioBase64?: unknown;
+    mimeType?: unknown;
     history?: unknown;
     speak?: unknown;
     userLocation?: unknown;
@@ -21,13 +23,27 @@ export default async function handler(req: ReqLike, res: ResLike) {
   }
 
   try {
-    const { message, history, speak, userLocation, robotConfig } = req.body ?? {};
-    if (
-      typeof message !== 'string' ||
-      !message.trim() ||
-      message.length > 8000
-    ) {
-      return res.status(400).json({ error: 'Mensagem inválida.' });
+    const {
+      message,
+      audioBase64,
+      mimeType,
+      history,
+      speak,
+      userLocation,
+      robotConfig,
+    } = req.body ?? {};
+
+    const hasMessage =
+      typeof message === 'string' &&
+      message.trim().length > 0 &&
+      message.length <= 8000;
+    const hasAudio =
+      typeof audioBase64 === 'string' &&
+      audioBase64.length >= 16 &&
+      audioBase64.length <= 15_000_000;
+
+    if (!hasMessage && !hasAudio) {
+      return res.status(400).json({ error: 'Mensagem ou áudio inválido.' });
     }
 
     const safeHistory: HistoryTurn[] = Array.isArray(history)
@@ -40,7 +56,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
               typeof item.text === 'string' &&
               item.text.trim().length > 0,
           )
-          .slice(-20)
+          .slice(-16)
       : [];
 
     const locObj = userLocation as { lat?: unknown; lng?: unknown } | undefined;
@@ -68,7 +84,9 @@ export default async function handler(req: ReqLike, res: ResLike) {
       : undefined;
 
     const result = await runRobotMind({
-      message,
+      message: hasMessage ? (message as string) : undefined,
+      audioBase64: hasAudio ? (audioBase64 as string) : undefined,
+      mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
       history: safeHistory,
       speak: speak === true,
       userLocation: safeLocation,

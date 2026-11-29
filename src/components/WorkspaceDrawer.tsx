@@ -24,6 +24,7 @@ import {
   LogOut,
   MapPin,
   Maximize2,
+  MessageSquare,
   MonitorPlay,
   PanelRight,
   Plus,
@@ -31,10 +32,13 @@ import {
   Send,
   Settings2,
   ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
   Terminal,
   Trash2,
   Unlock,
   Upload,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { User } from 'firebase/auth';
@@ -44,8 +48,10 @@ import {
   SITE_TEMPLATES,
   TOTAL_MANAGEMENT_COMBINATIONS,
   VISUAL_THEMES,
-  applyAdminConfigToHtml,
+  applyDashboardEditsToHtml,
   buildCustomManagementSystemHtml,
+  extractEditableFieldsFromHtml,
+  type EditableHtmlField,
   type SiteTemplateDefinition,
 } from '../data/siteTemplates';
 import {
@@ -231,6 +237,9 @@ export function WorkspaceDrawer({
   const [adminRawMode, setAdminRawMode] = useState(false);
   const [adminSaving, setAdminSaving] = useState(false);
   const [adminSavedMsg, setAdminSavedMsg] = useState<string | null>(null);
+  const [editableFields, setEditableFields] = useState<EditableHtmlField[]>([]);
+  const [quickConfigOpen, setQuickConfigOpen] = useState(false);
+  const [linkPromptEdit, setLinkPromptEdit] = useState('');
   const backupInputRef = useRef<HTMLInputElement | null>(null);
 
   const localLockKey = `jhon_bank_lock_${user?.uid || 'local'}`;
@@ -263,17 +272,27 @@ export function WorkspaceDrawer({
   }, [user?.uid]);
 
   useEffect(() => {
+    const sourceHtml =
+      activeSite?.htmlContent || currentArtifact?.htmlContent || '';
     if (activeSite) {
       setAdminDraft(activeSite.adminConfig);
       setAdminHtmlDraft(activeSite.htmlContent);
     } else if (currentArtifact?.htmlContent) {
       setAdminDraft((prev) => ({
         ...prev,
+        businessName: currentArtifact.title || prev.businessName,
         headline: currentArtifact.title,
+        subheadline: currentArtifact.summary?.slice(0, 220) || prev.subheadline,
       }));
       setAdminHtmlDraft(currentArtifact.htmlContent);
     }
-  }, [activeSite, currentArtifact?.htmlContent, currentArtifact?.title]);
+    setEditableFields(extractEditableFieldsFromHtml(sourceHtml));
+  }, [
+    activeSite,
+    currentArtifact?.htmlContent,
+    currentArtifact?.summary,
+    currentArtifact?.title,
+  ]);
 
   const previewHtml = activeSite?.htmlContent || currentArtifact?.htmlContent || '';
 
@@ -405,7 +424,7 @@ export function WorkspaceDrawer({
       const baseHtml = adminHtmlDraft || previewHtml;
       const finalHtml = adminRawMode
         ? baseHtml
-        : applyAdminConfigToHtml(baseHtml, adminDraft);
+        : applyDashboardEditsToHtml(baseHtml, adminDraft, editableFields);
 
       const saved = await onPublishSite({
         id: activeSite?.id,
@@ -415,11 +434,28 @@ export function WorkspaceDrawer({
         adminConfig: adminDraft,
       });
       setAdminHtmlDraft(saved.htmlContent);
-      setAdminSavedMsg('Alterações salvas e aplicadas ao link!');
+      setEditableFields(extractEditableFieldsFromHtml(saved.htmlContent));
+      setAdminSavedMsg('Alterações salvas e aplicadas ao link ao vivo!');
       window.setTimeout(() => setAdminSavedMsg(null), 2600);
     } finally {
       setAdminSaving(false);
     }
+  };
+
+  const handleDownloadSiteHtml = () => {
+    const html = adminHtmlDraft || previewHtml;
+    if (!html) return;
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    const slug = (adminDraft.businessName || activeSite?.title || 'site-jhon')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+    a.download = `${slug || 'site-jhon'}.html`;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 3000);
   };
 
   const handleExportBackup = () => {
@@ -467,9 +503,10 @@ export function WorkspaceDrawer({
     label: string;
     icon: typeof MonitorPlay;
   }> = [
+    { id: 'response', label: 'Resposta', icon: MessageSquare },
     { id: 'preview', label: 'Preview & Link', icon: MonitorPlay },
+    { id: 'admin', label: 'Dashboard Link', icon: SlidersHorizontal },
     { id: 'templates', label: 'Modelos (10 mil+)', icon: Layers },
-    { id: 'admin', label: 'Admin', icon: Settings2 },
     { id: 'studio', label: 'Foto & Vídeo', icon: Film },
     { id: 'terminal', label: 'Terminal', icon: Terminal },
     { id: 'links', label: 'Links', icon: Link2 },
@@ -608,6 +645,129 @@ export function WorkspaceDrawer({
 
       {/* Workspace Body */}
       <div className="flex-1 min-h-0 overflow-y-auto p-4">
+        {/* ABA DE RESPOSTA AUTOMÁTICA */}
+        {activeTab === 'response' && (
+          <div className="space-y-4">
+            {(() => {
+              const latestRobotMsg = [...messages]
+                .reverse()
+                .find((m) => m.role === 'robot');
+              const latestUserMsg = [...messages]
+                .reverse()
+                .find((m) => m.role === 'user');
+              return (
+                <div className="rounded-2xl border border-sky-400/35 bg-gradient-to-br from-[#0b152b] to-[#070c18] p-4 space-y-3 shadow-lg">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_#34d399]" />
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-sky-200">
+                        Resposta de {platformConfig.robotName}
+                      </h3>
+                    </div>
+                    {latestRobotMsg && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => onSpeakFeedback(latestRobotMsg.text)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/40 text-xs text-sky-100"
+                        >
+                          <Volume2 className="w-3.5 h-3.5" />
+                          <span>Ouvir</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyText(latestRobotMsg.text)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-slate-200"
+                        >
+                          {copied ? (
+                            <Check className="w-3.5 h-3.5 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3.5 h-3.5" />
+                          )}
+                          <span>{copied ? 'Copiado' : 'Copiar'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isThinking}
+                          onClick={() =>
+                            onSendTextCommand(
+                              `Crie uma página interativa completa e gere o link com painel editável sobre: ${
+                                latestUserMsg?.text || latestRobotMsg.text
+                              }`,
+                            )
+                          }
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs text-emerald-100"
+                        >
+                          <Link2 className="w-3.5 h-3.5" />
+                          <span>Gerar Link Disso</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {latestUserMsg && (
+                    <div className="rounded-xl bg-white/4 border border-white/8 px-3 py-2 text-xs text-slate-300">
+                      <span className="text-slate-400 font-medium">Você perguntou: </span>
+                      {latestUserMsg.text}
+                    </div>
+                  )}
+
+                  <div className="text-sm sm:text-base leading-relaxed text-white whitespace-pre-wrap">
+                    {latestRobotMsg?.text ||
+                      `Olá! Sou o ${platformConfig.robotName}. Fale pelo microfone ou digite abaixo para receber sua resposta instantânea aqui.`}
+                  </div>
+
+                  {(activeSite || previewHtml) && (
+                    <div className="pt-2 border-t border-white/10 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onChangeTab('preview')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs text-sky-100"
+                      >
+                        <MonitorPlay className="w-3.5 h-3.5" />
+                        <span>Abrir Preview</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onChangeTab('admin')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs text-emerald-100"
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5" />
+                        <span>Configurar Link na Dashboard</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
+            {messages.length > 0 && (
+              <div className="space-y-2">
+                <h4 className="text-xs font-semibold text-slate-400">
+                  Histórico da Conversa ({messages.length})
+                </h4>
+                <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+                  {[...messages].reverse().map((msg) => (
+                    <div
+                      key={msg.id}
+                      className={`rounded-xl px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed border ${
+                        msg.role === 'user'
+                          ? 'bg-white/5 border-white/10 text-slate-200'
+                          : 'bg-sky-500/10 border-sky-400/20 text-sky-100'
+                      }`}
+                    >
+                      <span className="block text-[11px] text-slate-400 mb-0.5">
+                        {msg.role === 'user' ? 'Você' : platformConfig.robotName}
+                      </span>
+                      <p className="whitespace-pre-wrap">{msg.text}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* PREVIEW, GPS AO VIVO & GOOGLE FOTOS DE CIDADES */}
         {activeTab === 'preview' && (
           <div className="h-full flex flex-col gap-3">
@@ -663,62 +823,149 @@ export function WorkspaceDrawer({
               />
             ) : previewHtml ? (
               <>
-                <div className="rounded-xl border border-white/10 bg-[#0b1120] p-2.5 flex flex-wrap items-center justify-between gap-2">
-                  {activeSite ? (
-                    <>
-                      <div className="flex items-center gap-2 min-w-0 flex-1">
-                        <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div className="rounded-xl border border-white/10 bg-[#0b1120] p-2.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    {activeSite ? (
+                      <>
+                        <div className="flex items-center gap-2 min-w-0 flex-1">
+                          <Globe className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <input
+                            type="text"
+                            readOnly
+                            value={buildShareUrl(activeSite.id)}
+                            className="flex-1 min-w-0 bg-transparent font-mono text-xs text-sky-200 focus:outline-none"
+                          />
+                        </div>
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleCopyText(
+                                buildShareUrl(activeSite.id),
+                                activeSite.id,
+                              )
+                            }
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-slate-200"
+                          >
+                            {copiedLinkId === activeSite.id ? (
+                              <Check className="w-3.5 h-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>
+                              {copiedLinkId === activeSite.id
+                                ? 'Copiado'
+                                : 'Copiar Link'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setQuickConfigOpen((q) => !q)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-xs text-emerald-100"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>
+                              {quickConfigOpen
+                                ? 'Ocultar Painel'
+                                : 'Configurar Pedido'}
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => onChangeTab('admin')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs text-sky-100"
+                          >
+                            <Settings2 className="w-3.5 h-3.5" />
+                            <span>Dashboard Completa</span>
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <div className="w-full flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs text-slate-300">
+                          Gere um link permanente com painel de edição na dashboard:
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onChangeTab('admin')}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/15 text-xs text-slate-200"
+                          >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>Configurar na Dashboard</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={handlePublishCurrentPreview}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 text-xs font-medium text-white"
+                          >
+                            <Link2 className="w-3.5 h-3.5" />
+                            <span>Gerar Link & Salvar</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {quickConfigOpen && (
+                    <div className="pt-2.5 border-t border-white/10 grid grid-cols-1 sm:grid-cols-4 gap-2">
+                      <input
+                        type="text"
+                        value={adminDraft.businessName}
+                        onChange={(e) =>
+                          setAdminDraft((d) => ({
+                            ...d,
+                            businessName: e.target.value,
+                          }))
+                        }
+                        placeholder="Nome do projeto"
+                        className="h-8 px-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                      />
+                      <input
+                        type="text"
+                        value={adminDraft.headline}
+                        onChange={(e) =>
+                          setAdminDraft((d) => ({
+                            ...d,
+                            headline: e.target.value,
+                          }))
+                        }
+                        placeholder="Título principal"
+                        className="h-8 px-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          type="color"
+                          value={adminDraft.primaryColor}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              primaryColor: e.target.value,
+                            }))
+                          }
+                          className="w-8 h-8 rounded bg-transparent border border-white/15 cursor-pointer shrink-0"
+                        />
                         <input
                           type="text"
-                          readOnly
-                          value={buildShareUrl(activeSite.id)}
-                          className="flex-1 min-w-0 bg-transparent font-mono text-xs text-sky-200 focus:outline-none"
+                          value={adminDraft.contactInfo}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              contactInfo: e.target.value,
+                            }))
+                          }
+                          placeholder="Contato / WhatsApp"
+                          className="flex-1 min-w-0 h-8 px-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
                         />
                       </div>
-                      <div className="flex items-center gap-1.5 shrink-0">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            handleCopyText(
-                              buildShareUrl(activeSite.id),
-                              activeSite.id,
-                            )
-                          }
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 text-xs text-slate-200"
-                        >
-                          {copiedLinkId === activeSite.id ? (
-                            <Check className="w-3.5 h-3.5 text-emerald-400" />
-                          ) : (
-                            <Copy className="w-3.5 h-3.5" />
-                          )}
-                          <span>
-                            {copiedLinkId === activeSite.id
-                              ? 'Copiado'
-                              : 'Copiar Link'}
-                          </span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onChangeTab('admin')}
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/35 text-xs text-sky-100"
-                        >
-                          <Settings2 className="w-3.5 h-3.5" />
-                          <span>Editar no Admin</span>
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <div className="w-full flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-xs text-slate-300">
-                        Gere um link permanente em nova aba para este projeto:
-                      </span>
                       <button
                         type="button"
-                        onClick={handlePublishCurrentPreview}
-                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 text-xs font-medium text-white"
+                        disabled={adminSaving}
+                        onClick={handleSaveAdminChanges}
+                        className="h-8 px-3 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-semibold flex items-center justify-center gap-1"
                       >
-                        <Link2 className="w-3.5 h-3.5" />
-                        <span>Gerar Link & Salvar</span>
+                        <Check className="w-3.5 h-3.5" />
+                        <span>{adminSaving ? 'Aplicando...' : 'Aplicar no Link'}</span>
                       </button>
                     </div>
                   )}
@@ -974,32 +1221,85 @@ export function WorkspaceDrawer({
           </div>
         )}
 
-        {/* UNIVERSAL ADMIN PANEL TAB */}
+        {/* DASHBOARD DE CONFIGURAÇÃO DE TODOS OS LINKS GERADOS */}
         {activeTab === 'admin' && (
           <div className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h3 className="text-sm font-semibold text-white">
-                  Painel Administrativo de Sites & Links
+                  Dashboard de Configuração do Link Gerado
                 </h3>
                 <p className="text-xs text-slate-400">
-                  Edite textos, marca, cores, módulos ou código HTML de qualquer sistema gerado por link.
+                  Configure e edite tudo o que você pediu para o link: título, textos da página, botões, cores, módulos ou código HTML.
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setAdminRawMode((r) => !r)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-slate-200"
-              >
-                <Code2 className="w-3.5 h-3.5" />
-                <span>{adminRawMode ? 'Editor Visual' : 'Editar HTML Puro'}</span>
-              </button>
+              <div className="flex items-center gap-1.5">
+                {(adminHtmlDraft || previewHtml) && (
+                  <button
+                    type="button"
+                    onClick={handleDownloadSiteHtml}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-slate-200"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Baixar HTML</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setAdminRawMode((r) => !r)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/8 hover:bg-white/14 border border-white/12 text-xs text-slate-200"
+                >
+                  <Code2 className="w-3.5 h-3.5" />
+                  <span>{adminRawMode ? 'Editor Visual' : 'Editar HTML Puro'}</span>
+                </button>
+              </div>
             </div>
+
+            {activeSite && (
+              <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 p-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0 flex-1">
+                  <Globe className="w-4 h-4 text-emerald-300 shrink-0" />
+                  <input
+                    type="text"
+                    readOnly
+                    value={buildShareUrl(activeSite.id)}
+                    className="flex-1 min-w-0 bg-transparent font-mono text-xs text-emerald-100 focus:outline-none"
+                  />
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleCopyText(buildShareUrl(activeSite.id), activeSite.id)
+                    }
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/16 text-xs text-white"
+                  >
+                    {copiedLinkId === activeSite.id ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-300" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {copiedLinkId === activeSite.id ? 'Copiado' : 'Copiar Link'}
+                    </span>
+                  </button>
+                  <a
+                    href={buildShareUrl(activeSite.id)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-xs text-sky-100"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                    <span>Abrir</span>
+                  </a>
+                </div>
+              </div>
+            )}
 
             {publishedSites.length > 0 && (
               <div className="space-y-1.5">
                 <label className="block text-xs text-slate-400">
-                  Sites e Links Publicados ({publishedSites.length})
+                  Selecione um Link Gerado para Configurar ({publishedSites.length})
                 </label>
                 <div className="flex flex-wrap gap-1.5">
                   {publishedSites.map((site) => (
@@ -1032,115 +1332,176 @@ export function WorkspaceDrawer({
               </div>
             )}
 
+            {/* Pedir alteração via Jhon diretamente na Dashboard do Link */}
+            {(adminHtmlDraft || previewHtml) && (
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  const txt = linkPromptEdit.trim();
+                  if (!txt || isThinking) return;
+                  setLinkPromptEdit('');
+                  onSendTextCommand(
+                    `Atualize e recrie o projeto "${
+                      adminDraft.businessName || activeSite?.title || 'Link Atual'
+                    }" aplicando estas alterações pedidas na dashboard: ${txt}`,
+                  );
+                }}
+                className="rounded-xl border border-sky-400/30 bg-[#081226] p-3 space-y-2"
+              >
+                <label className="flex items-center gap-1.5 text-xs font-medium text-sky-200">
+                  <Sparkles className="w-3.5 h-3.5 text-sky-300" />
+                  <span>Alterar o que foi pedido por comando de IA neste link</span>
+                </label>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={linkPromptEdit}
+                    onChange={(e) => setLinkPromptEdit(e.target.value)}
+                    placeholder="Ex: Mude os preços, adicione formulário de WhatsApp ou troque o layout..."
+                    className="flex-1 min-w-0 h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white placeholder:text-slate-500"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isThinking || !linkPromptEdit.trim()}
+                    className="h-9 px-3.5 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-slate-950 text-xs font-semibold shrink-0"
+                  >
+                    Aplicar IA
+                  </button>
+                </div>
+              </form>
+            )}
+
             {!adminRawMode ? (
-              <div className="rounded-xl border border-white/10 bg-[#0b1120] p-4 space-y-3">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-4">
+                <div className="rounded-xl border border-white/10 bg-[#0b1120] p-4 space-y-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Nome da Empresa / Projeto
+                      </label>
+                      <input
+                        type="text"
+                        value={adminDraft.businessName}
+                        onChange={(e) =>
+                          setAdminDraft((d) => ({
+                            ...d,
+                            businessName: e.target.value,
+                          }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Cor Principal
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="color"
+                          value={adminDraft.primaryColor}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              primaryColor: e.target.value,
+                            }))
+                          }
+                          className="w-10 h-9 rounded-lg bg-transparent border border-white/15 cursor-pointer"
+                        />
+                        <input
+                          type="text"
+                          value={adminDraft.primaryColor}
+                          onChange={(e) =>
+                            setAdminDraft((d) => ({
+                              ...d,
+                              primaryColor: e.target.value,
+                            }))
+                          }
+                          className="flex-1 h-9 px-3 rounded-lg bg-[#050811] border border-white/12 font-mono text-xs text-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      Nome da Empresa / Projeto
+                      Título Principal (Headline)
                     </label>
                     <input
                       type="text"
-                      value={adminDraft.businessName}
+                      value={adminDraft.headline}
                       onChange={(e) =>
-                        setAdminDraft((d) => ({
-                          ...d,
-                          businessName: e.target.value,
-                        }))
+                        setAdminDraft((d) => ({ ...d, headline: e.target.value }))
                       }
                       className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
                     />
                   </div>
+
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      Cor Principal
+                      Subtítulo / Descrição do Pedido
                     </label>
-                    <div className="flex items-center gap-2">
-                      <input
-                        type="color"
-                        value={adminDraft.primaryColor}
-                        onChange={(e) =>
-                          setAdminDraft((d) => ({
-                            ...d,
-                            primaryColor: e.target.value,
-                          }))
-                        }
-                        className="w-10 h-9 rounded-lg bg-transparent border border-white/15 cursor-pointer"
-                      />
+                    <textarea
+                      rows={2}
+                      value={adminDraft.subheadline}
+                      onChange={(e) =>
+                        setAdminDraft((d) => ({
+                          ...d,
+                          subheadline: e.target.value,
+                        }))
+                      }
+                      className="w-full p-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Contato / WhatsApp no Topo
+                      </label>
                       <input
                         type="text"
-                        value={adminDraft.primaryColor}
+                        value={adminDraft.contactInfo}
                         onChange={(e) =>
                           setAdminDraft((d) => ({
                             ...d,
-                            primaryColor: e.target.value,
+                            contactInfo: e.target.value,
                           }))
                         }
-                        className="flex-1 h-9 px-3 rounded-lg bg-[#050811] border border-white/12 font-mono text-xs text-white"
+                        className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs text-slate-400 mb-1">
+                        Rodapé (Footer)
+                      </label>
+                      <input
+                        type="text"
+                        value={adminDraft.footerText}
+                        onChange={(e) =>
+                          setAdminDraft((d) => ({
+                            ...d,
+                            footerText: e.target.value,
+                          }))
+                        }
+                        className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
                       />
                     </div>
                   </div>
-                </div>
 
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Título Principal (Headline)
-                  </label>
-                  <input
-                    type="text"
-                    value={adminDraft.headline}
-                    onChange={(e) =>
-                      setAdminDraft((d) => ({ ...d, headline: e.target.value }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Subtítulo / Descrição
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={adminDraft.subheadline}
-                    onChange={(e) =>
-                      setAdminDraft((d) => ({
-                        ...d,
-                        subheadline: e.target.value,
-                      }))
-                    }
-                    className="w-full p-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-xs text-slate-400 mb-1">
-                      Contato / Status no Topo
+                      Módulos / Opções Ativas (separados por vírgula)
                     </label>
                     <input
                       type="text"
-                      value={adminDraft.contactInfo}
+                      value={adminDraft.modules.join(', ')}
                       onChange={(e) =>
                         setAdminDraft((d) => ({
                           ...d,
-                          contactInfo: e.target.value,
-                        }))
-                      }
-                      className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs text-slate-400 mb-1">
-                      Rodapé (Footer)
-                    </label>
-                    <input
-                      type="text"
-                      value={adminDraft.footerText}
-                      onChange={(e) =>
-                        setAdminDraft((d) => ({
-                          ...d,
-                          footerText: e.target.value,
+                          modules: e.target.value
+                            .split(',')
+                            .map((s) => s.trim())
+                            .filter(Boolean),
                         }))
                       }
                       className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
@@ -1148,25 +1509,42 @@ export function WorkspaceDrawer({
                   </div>
                 </div>
 
-                <div>
-                  <label className="block text-xs text-slate-400 mb-1">
-                    Módulos Exibidos (separados por vírgula)
-                  </label>
-                  <input
-                    type="text"
-                    value={adminDraft.modules.join(', ')}
-                    onChange={(e) =>
-                      setAdminDraft((d) => ({
-                        ...d,
-                        modules: e.target.value
-                          .split(',')
-                          .map((s) => s.trim())
-                          .filter(Boolean),
-                      }))
-                    }
-                    className="w-full h-9 px-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
-                  />
-                </div>
+                {editableFields.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-[#0b1120] p-4 space-y-3">
+                    <div>
+                      <h4 className="text-xs font-semibold text-white">
+                        Conteúdo & Blocos Detectados do Seu Pedido ({editableFields.length})
+                      </h4>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Edite textos, títulos, botões e descrições geradas na página e clique em Salvar & Atualizar Link.
+                      </p>
+                    </div>
+                    <div className="space-y-2 max-h-[260px] overflow-y-auto pr-1">
+                      {editableFields.map((fld) => (
+                        <div key={fld.id} className="space-y-1">
+                          <label className="block text-[11px] text-slate-400">
+                            {fld.label}
+                          </label>
+                          <input
+                            type="text"
+                            value={fld.currentText}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setEditableFields((prev) =>
+                                prev.map((item) =>
+                                  item.id === fld.id
+                                    ? { ...item, currentText: val }
+                                    : item,
+                                ),
+                              );
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg bg-[#050811] border border-white/12 text-xs text-white"
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ) : (
               <textarea
@@ -1275,6 +1653,15 @@ export function WorkspaceDrawer({
                         </p>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => onSelectPublishedSite(site, 'admin')}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/35 text-xs text-emerald-100"
+                          title="Configurar e editar este link na Dashboard"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          <span>Configurar</span>
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleCopyText(shareUrl, site.id)}

@@ -733,6 +733,96 @@ export function applyAdminConfigToHtml(
     `$1${chipsHtml}$2`,
   );
 
+  // If AI-generated HTML didn't include structured adm-* IDs, update first <h1> gracefully
+  if (!/id="adm-headline"/i.test(next) && cfg.headline.trim()) {
+    next = next.replace(
+      /(<h1\b[^>]*>)([\s\S]*?)(<\/h1>)/i,
+      `$1${escapeHtml(cfg.headline)}$3`,
+    );
+  }
+
+  return next;
+}
+
+export interface EditableHtmlField {
+  id: string;
+  tag: string;
+  label: string;
+  originalText: string;
+  currentText: string;
+}
+
+export function extractEditableFieldsFromHtml(html: string): EditableHtmlField[] {
+  if (!html || typeof DOMParser === 'undefined') return [];
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const selectors: Array<{ sel: string; label: string }> = [
+      { sel: 'h1', label: 'Título Principal' },
+      { sel: 'h2', label: 'Subtítulo / Seção' },
+      { sel: 'h3', label: 'Bloco / Card' },
+      { sel: 'button, a.btn, .cta, [role="button"]', label: 'Botão / Ação' },
+      { sel: 'p', label: 'Texto / Parágrafo' },
+    ];
+    const seen = new Set<string>();
+    const fields: EditableHtmlField[] = [];
+
+    for (const { sel, label } of selectors) {
+      const nodes = Array.from(doc.querySelectorAll(sel));
+      for (const node of nodes) {
+        const raw = (node.textContent || '').replace(/\s+/g, ' ').trim();
+        if (!raw || raw.length < 2 || raw.length > 180) continue;
+        if (seen.has(raw)) continue;
+        seen.add(raw);
+        fields.push({
+          id: `fld_${fields.length + 1}`,
+          tag: node.tagName.toLowerCase(),
+          label: `${label} (${node.tagName.toLowerCase()})`,
+          originalText: raw,
+          currentText: raw,
+        });
+        if (fields.length >= 14) return fields;
+      }
+    }
+    return fields;
+  } catch {
+    return [];
+  }
+}
+
+export function applyDashboardEditsToHtml(
+  html: string,
+  cfg: AdminConfig,
+  editedFields: EditableHtmlField[],
+): string {
+  let next = applyAdminConfigToHtml(html, cfg);
+
+  if (typeof DOMParser !== 'undefined' && editedFields.length > 0) {
+    try {
+      const doc = new DOMParser().parseFromString(next, 'text/html');
+      let changed = false;
+      for (const field of editedFields) {
+        const target = field.originalText.trim();
+        const replacement = field.currentText.trim();
+        if (!target || !replacement || target === replacement) continue;
+
+        const candidates = Array.from(doc.querySelectorAll(field.tag));
+        for (const el of candidates) {
+          const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+          if (txt === target) {
+            el.textContent = replacement;
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        next = `<!DOCTYPE html>\n${doc.documentElement.outerHTML}`;
+      }
+    } catch {
+      // Fallback safely if DOM parsing fails
+    }
+  }
+
   return next;
 }
 

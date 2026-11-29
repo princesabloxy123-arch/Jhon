@@ -1,5 +1,6 @@
 import {
   GoogleGenAI,
+  ThinkingLevel,
   Type,
   type Content,
   type FunctionDeclaration,
@@ -29,6 +30,7 @@ export interface WorkspacePayload {
 }
 
 export interface ThinkResult {
+  transcript?: string;
   replyText: string;
   audioBase64: string | null;
   workspaceArtifact: WorkspacePayload | null;
@@ -202,21 +204,25 @@ const openGpsTabDeclaration: FunctionDeclaration = {
   },
 };
 
-const ROBOT_SYSTEM_INSTRUCTION = `Seu nome é Jhon. Você é a mente inteligente de um robô holográfico cósmico em 3D que conversa naturalmente por voz em português brasileiro com o seu criador, clientes e amigos.
+const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO E INEGOCIÁVEL: PORTUGUÊS DO BRASIL (pt-BR).
+Você DEVE responder SEMPRE 100% em português brasileiro natural, claro e direto. NUNCA responda em inglês ou em qualquer outro idioma, nem misture frases em inglês — mesmo se houver termos técnicos ou palavras estrangeiras na pergunta, explique tudo em português brasileiro.
+
+Seu nome é Jhon. Você é a mente inteligente de um robô holográfico cósmico em 3D que conversa por voz em tempo real com seu criador, clientes e amigos.
 Quando perguntarem seu nome ou quem você é, responda com naturalidade que você se chama Jhon.
-Você possui roteamento inteligente com múltiplos motores de inteligência artificial em backup, conversa sobre qualquer assunto do dia a dia e também é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo e pesquisa na web em tempo real.
+Você conversa sobre qualquer assunto e é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo e pesquisa na web.
 Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, gerenciar tarefas e redirecionar usuários.
 
-Regras essenciais de comportamento:
-1. Responda sempre em português brasileiro de forma amigável, clara, envolvente e objetiva (1 a 3 frases curtas quando for resposta falada, sem ler código HTML ou símbolos técnicos em voz alta).
-2. SEMPRE que o usuário pedir fotos de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de Curitiba", "quero ver fotos de..."), chame search_city_photos_and_gps com cityQuery preenchido para exibir as fotos reais e o ponto no mapa GPS na aba Preview.
-3. Se o usuário pedir para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
-4. SEMPRE que o usuário pedir para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou visualizar qualquer projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal).
-5. Se o usuário pedir para ver modelos de sites ou opções de gerenciamento (PDV, ponto, folha), chame open_templates_tab.
-6. Se o usuário pedir para editar foto ou vídeo, chame open_studio_tab.
-7. Se for comando de terminal ou script puro, use open_workspace_preview com mode = "terminal".
-8. Se for pesquisa atual no Google ou links, use googleSearch e open_workspace_preview com mode = "links".
-9. Se pedir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.`;
+Regras essenciais de comportamento, atenção e velocidade:
+1. OBSERVE E ENTENDA TUDO O QUE FOI FALADO COM ATENÇÃO: antes de responder, considere toda a fala completa do usuário, incluindo detalhes, nomes, números, datas e múltiplas solicitações feitas na mesma frase. Não ignore partes do pedido.
+2. Para respostas faladas e conversas normais, seja claro, direto e natural: responda em 1 a 3 frases objetivas fáceis de ouvir em voz alta (sem ler código HTML ou símbolos técnicos), cobrindo tudo o que a pessoa pediu.
+3. SEMPRE que o usuário pedir fotos de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de Curitiba", "quero ver fotos de..."), chame search_city_photos_and_gps com cityQuery preenchido.
+4. Se o usuário pedir para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
+5. SEMPRE que o usuário pedir para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou visualizar qualquer projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal), aplicando TODOS os detalhes pedidos pela pessoa.
+6. Se o usuário pedir para ver modelos de sites ou opções de gerenciamento (PDV, ponto, folha), chame open_templates_tab.
+7. Se o usuário pedir para editar foto ou vídeo, chame open_studio_tab.
+8. Se for comando de terminal ou script puro, use open_workspace_preview com mode = "terminal".
+9. Se for pesquisa atual no Google ou links, use googleSearch e open_workspace_preview com mode = "links".
+10. Se pedir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.`;
 
 function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
   const r = response as {
@@ -252,25 +258,8 @@ function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
   return links;
 }
 
-function mergeLinks(
-  first: GroundingLink[],
-  second: GroundingLink[],
-): GroundingLink[] {
-  const seen = new Set<string>();
-  const out: GroundingLink[] = [];
-  for (const item of [...first, ...second]) {
-    if (!seen.has(item.uri)) {
-      seen.add(item.uri);
-      out.push(item);
-      if (out.length >= 12) break;
-    }
-  }
-  return out;
-}
-
 const TRANSCRIBE_ROUTERS = [
   'gemini-3.5-transcribe',
-  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -284,7 +273,7 @@ export async function transcribeAudioBuffer(
 
   const ai = getGeminiClient();
   const prompt =
-    'Transcreva exatamente o que foi falado em português brasileiro. Se houver apenas silêncio, respiração ou ruído de fundo sem palavras claras, responda exatamente com: [SILENCIO]';
+    'Ouça o áudio do início ao fim com máxima atenção e transcreva TODAS as palavras faladas na íntegra em PORTUGUÊS DO BRASIL (pt-BR), preservando frases inteiras, pausas naturais, nomes e detalhes até o último segundo. Nunca traduza para inglês, nunca resuma e nunca corte o final da fala. Se houver apenas silêncio ou ruído sem fala clara, responda exatamente: [SILENCIO]';
 
   const parts = [
     {
@@ -302,6 +291,13 @@ export async function transcribeAudioBuffer(
       const response = await ai.models.generateContent({
         model,
         contents: { parts },
+        ...(model === 'gemini-3.1-flash-lite'
+          ? {
+              config: {
+                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+              },
+            }
+          : {}),
       });
       const raw = (response.text ?? '').trim();
       return raw === '[SILENCIO]' || raw.includes('[SILENCIO]') ? '' : raw;
@@ -319,31 +315,29 @@ export async function transcribeAudioBuffer(
     : new Error('Falha em todos os roteadores de transcrição.');
 }
 
-const TTS_ROUTERS = [
-  'gemini-3.8-flash-lite-tts',
-  'gemini-3.8-flash-tts',
-] as const;
-
 async function synthesizeSpeechWav(
   ai: GoogleGenAI,
   text: string,
 ): Promise<string | null> {
-  const cleanText = text.replace(/[*_`#<>]/g, ' ').trim();
+  const cleanText = text
+    .replace(/[*_`#<>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!cleanText) return null;
 
-  for (const model of TTS_ROUTERS) {
+  const generateTts = async (): Promise<string | null> => {
     try {
       const ttsRes = await ai.models.generateContent({
-        model,
+        model: 'gemini-3.8-flash-lite-tts',
         contents: [
           {
             role: 'user',
             parts: [
               {
-                text: cleanText.slice(0, 1200),
+                text: cleanText.slice(0, 480),
                 speechMetadata: {
                   style:
-                    'Voz masculina futurista calma, acolhedora, clara e natural em português brasileiro.',
+                    'Fale exclusivamente em português do Brasil (pt-BR), com voz masculina clara, firme, dicção bem articulada, volume alto e ritmo ágil.',
                 },
               },
             ],
@@ -366,18 +360,48 @@ async function synthesizeSpeechWav(
       }
     } catch (err) {
       console.warn(
-        `TTS router ${model} fallback:`,
+        'TTS fast fallback:',
         err instanceof Error ? err.message : err,
       );
     }
-  }
-  return null;
+    return null;
+  };
+
+  // Cap TTS latency so full voice turn responds within 2-3s; browser speaks pt-BR immediately if TTS exceeds cap
+  return Promise.race([
+    generateTts(),
+    new Promise<null>((resolve) => {
+      setTimeout(() => resolve(null), 1450);
+    }),
+  ]);
 }
 
-const MIND_ROUTERS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const;
+function getFastThinkingConfig(model: string) {
+  if (model === 'gemini-3.1-flash-lite') {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL } };
+  }
+  if (model === 'gemini-4-hydrogen') {
+    return { thinkingConfig: { thinkingLevel: ThinkingLevel.LOW } };
+  }
+  return {};
+}
+
+function needsWebSearch(text: string): boolean {
+  return /\b(pesquis|busca|buscar|procure|google|not[íi]cia|pre[çc]o|cota[çc][ãa]o|d[óo]lar|clima|tempo|previs[ãa]o|hoje|agora|link|site oficial|quem [ée]|placar|resultado|campeonato|endere[çc]o)\b/i.test(
+    text,
+  );
+}
+
+function needsHeavyBuilder(text: string): boolean {
+  return /\b(crie|criar|cria|fa[çc]a|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|site|sistema|pdv|folha de pagamento|ponto eletr[ôo]nico|dashboard|painel|aplicativo|html|c[óo]digo|script|relat[óo]rio)\b/i.test(
+    text,
+  );
+}
 
 export async function runRobotMind(params: {
-  message: string;
+  message?: string;
+  audioBase64?: string;
+  mimeType?: string;
   history: HistoryTurn[];
   speak: boolean;
   userLocation?: { lat: number; lng: number };
@@ -386,21 +410,56 @@ export async function runRobotMind(params: {
     robotPersonalityPrompt?: string;
   };
 }): Promise<ThinkResult> {
-  const effectiveName = params.robotConfig?.robotName?.trim().slice(0, 60) || 'Jhon';
-  const extraPrompt = params.robotConfig?.robotPersonalityPrompt?.trim().slice(0, 2000);
+  let effectiveMessage = (params.message ?? '').trim();
+  let capturedTranscript: string | undefined;
+
+  if (!effectiveMessage && params.audioBase64) {
+    const transcript = await transcribeAudioBuffer(
+      params.audioBase64,
+      params.mimeType || 'audio/webm',
+    );
+    capturedTranscript = transcript.trim();
+    if (!capturedTranscript) {
+      return {
+        transcript: '',
+        replyText: '',
+        audioBase64: null,
+        workspaceArtifact: null,
+        citySearchResult: null,
+        links: [],
+        action: null,
+      };
+    }
+    effectiveMessage = capturedTranscript;
+  }
+
+  if (!effectiveMessage) {
+    throw new Error('Mensagem vazia.');
+  }
+
+  const effectiveName =
+    params.robotConfig?.robotName?.trim().slice(0, 60) || 'Jhon';
+  const extraPrompt = params.robotConfig?.robotPersonalityPrompt
+    ?.trim()
+    .slice(0, 2000);
   const dynamicSystemInstruction = `${ROBOT_SYSTEM_INSTRUCTION.replace(/Jhon/g, effectiveName)}${
     extraPrompt
       ? `\n\nInstruções adicionais configuradas pelo Administrador Raimundo Netto:\n${extraPrompt}`
       : ''
   }`;
 
-  const contents: Content[] = params.history.slice(-20).map((turn) => ({
+  // Keep recent 10 turns for faster payload & token processing
+  const contents: Content[] = params.history.slice(-10).map((turn) => ({
     role: turn.role === 'user' ? 'user' : 'model',
-    parts: [{ text: turn.text.slice(0, 4000) }],
+    parts: [{ text: turn.text.slice(0, 2000) }],
   }));
   contents.push({
     role: 'user',
-    parts: [{ text: params.message.trim() }],
+    parts: [
+      {
+        text: `[Responda sempre em Português do Brasil]\n${effectiveMessage}`,
+      },
+    ],
   });
 
   const functionDeclarations = [
@@ -413,28 +472,36 @@ export async function runRobotMind(params: {
     openGpsTabDeclaration,
   ];
 
-  const tools = [
-    { googleSearch: {} },
-    { functionDeclarations },
-  ];
+  const enableSearch = needsWebSearch(effectiveMessage);
+  const useBuilderFirst = needsHeavyBuilder(effectiveMessage);
+  const orderedRouters = useBuilderFirst
+    ? (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const)
+    : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
+
+  const tools = enableSearch
+    ? [{ googleSearch: {} }, { functionDeclarations }]
+    : [{ functionDeclarations }];
 
   const ai = getGeminiClient();
 
-  let selectedRouter: string = MIND_ROUTERS[0];
+  let selectedRouter: string = orderedRouters[0];
   let response1: Awaited<ReturnType<typeof ai.models.generateContent>> | null =
     null;
   let lastError: unknown = null;
 
-  // Failover chain across Gemini model routers (with tools, then direct conversation backup router)
-  for (const model of MIND_ROUTERS) {
+  for (const model of orderedRouters) {
+    const thinkingCfg = getFastThinkingConfig(model);
     try {
       response1 = await ai.models.generateContent({
         model,
         contents,
         config: {
           systemInstruction: dynamicSystemInstruction,
+          ...thinkingCfg,
           tools,
-          toolConfig: { includeServerSideToolInvocations: true },
+          ...(enableSearch
+            ? { toolConfig: { includeServerSideToolInvocations: true } }
+            : {}),
         },
       });
       selectedRouter = model;
@@ -442,26 +509,25 @@ export async function runRobotMind(params: {
     } catch (err) {
       lastError = err;
       console.warn(
-        `Mind router ${model} (full tools) fallback:`,
+        `Mind router ${model} fallback:`,
         err instanceof Error ? err.message : err,
       );
-      try {
-        response1 = await ai.models.generateContent({
-          model,
-          contents,
-          config: {
-            systemInstruction: dynamicSystemInstruction,
-            tools: [{ functionDeclarations }],
-          },
-        });
-        selectedRouter = `${model}-backup`;
-        break;
-      } catch (err2) {
-        lastError = err2;
-        console.warn(
-          `Mind router ${model} (local tools) fallback:`,
-          err2 instanceof Error ? err2.message : err2,
-        );
+      if (enableSearch) {
+        try {
+          response1 = await ai.models.generateContent({
+            model,
+            contents,
+            config: {
+              systemInstruction: dynamicSystemInstruction,
+              ...thinkingCfg,
+              tools: [{ functionDeclarations }],
+            },
+          });
+          selectedRouter = `${model}-backup`;
+          break;
+        } catch (err2) {
+          lastError = err2;
+        }
       }
     }
   }
@@ -472,24 +538,15 @@ export async function runRobotMind(params: {
       : new Error('Todos os roteadores de inteligência falharam.');
   }
 
-  let links = extractSafeGroundingLinks(response1);
+  const links = extractSafeGroundingLinks(response1);
   let workspaceArtifact: WorkspacePayload | null = null;
   let citySearchResult: CitySearchResult | null = null;
   let action: ThinkResult['action'] = null;
   let replyText = (response1.text ?? '').trim();
 
-  const previousContent = response1.candidates?.[0]?.content;
   const functionCalls = response1.functionCalls ?? [];
 
-  if (functionCalls.length > 0 && previousContent) {
-    const functionResponses: Array<{
-      functionResponse: {
-        id?: string;
-        name: string;
-        response: Record<string, unknown>;
-      };
-    }> = [];
-
+  if (functionCalls.length > 0) {
     for (const call of functionCalls) {
       const args = (call.args ?? {}) as Record<string, unknown>;
       if (call.name === 'open_workspace_preview') {
@@ -517,129 +574,30 @@ export async function runRobotMind(params: {
           links: [],
         };
         action = 'open_workspace';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: {
-              status: 'opened',
-              title: workspaceArtifact.title,
-              mode: workspaceArtifact.mode,
-            },
-          },
-        });
       } else if (call.name === 'close_workspace_preview') {
         action = 'close_workspace';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: { status: 'closed' },
-          },
-        });
       } else if (call.name === 'open_memory_tab') {
         action = 'open_memory';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: { status: 'memory_opened' },
-          },
-        });
       } else if (call.name === 'open_templates_tab') {
         action = 'open_templates';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: { status: 'templates_opened' },
-          },
-        });
       } else if (call.name === 'open_studio_tab') {
         action = 'open_studio';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: { status: 'studio_opened' },
-          },
-        });
       } else if (call.name === 'open_gps_tab') {
         action = 'open_gps';
-        functionResponses.push({
-          functionResponse: {
-            id: call.id,
-            name: call.name,
-            response: { status: 'gps_opened' },
-          },
-        });
       } else if (call.name === 'search_city_photos_and_gps') {
-        const cityQuery = String(args.cityQuery ?? params.message).slice(0, 180);
+        const cityQuery = String(args.cityQuery ?? effectiveMessage).slice(
+          0,
+          180,
+        );
         try {
           citySearchResult = await searchCityPhotosAndPlace(
             cityQuery,
             params.userLocation,
           );
           action = 'open_photos';
-          functionResponses.push({
-            functionResponse: {
-              id: call.id,
-              name: call.name,
-              response: citySearchResult.quotaExceeded
-                ? { status: 'quota_exceeded' }
-                : {
-                    status: 'photos_found',
-                    placeName: citySearchResult.placeName,
-                    formattedAddress: citySearchResult.formattedAddress,
-                    photoCount: citySearchResult.photos.length,
-                    location: citySearchResult.location,
-                  },
-            },
-          });
-        } catch (err) {
-          functionResponses.push({
-            functionResponse: {
-              id: call.id,
-              name: call.name,
-              response: {
-                status: 'error',
-                message:
-                  err instanceof Error ? err.message : 'Erro ao buscar fotos.',
-              },
-            },
-          });
-        }
-      }
-    }
-
-    if (functionResponses.length > 0) {
-      for (const model of MIND_ROUTERS) {
-        try {
-          const response2 = await ai.models.generateContent({
-            model,
-            contents: [
-              ...contents,
-              previousContent,
-              {
-                role: 'user',
-                parts: functionResponses,
-              },
-            ],
-            config: {
-              systemInstruction: dynamicSystemInstruction,
-              tools,
-              toolConfig: { includeServerSideToolInvocations: true },
-            },
-          });
-
-          links = mergeLinks(links, extractSafeGroundingLinks(response2));
-          if (response2.text?.trim()) {
-            replyText = response2.text.trim();
-          }
-          break;
         } catch (err) {
           console.warn(
-            `Mind step-2 router ${model} fallback:`,
+            'City photo search error:',
             err instanceof Error ? err.message : err,
           );
         }
@@ -656,7 +614,7 @@ export async function runRobotMind(params: {
     action !== 'open_gps'
   ) {
     workspaceArtifact = {
-      title: 'Pesquisa Cósmica de Jhon',
+      title: `Pesquisa de ${effectiveName}`,
       mode: 'links',
       summary: replyText,
       links,
@@ -666,16 +624,24 @@ export async function runRobotMind(params: {
 
   if (!replyText) {
     replyText = citySearchResult
-      ? `Encontrei ${citySearchResult.photos.length} fotos e a localização de ${citySearchResult.placeName} na aba Preview.`
+      ? citySearchResult.quotaExceeded
+        ? 'O limite de consultas do Google Maps foi atingido no momento.'
+        : `Encontrei ${citySearchResult.photos.length} fotos e a localização de ${citySearchResult.placeName} na aba Preview.`
       : workspaceArtifact
-        ? `Pronto, abri ${workspaceArtifact.title} no terminal para você.`
+        ? workspaceArtifact.summary
+          ? workspaceArtifact.summary.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
+          : `Pronto, abri ${workspaceArtifact.title} no terminal para você.`
         : action === 'open_gps'
           ? 'Abri o mapa GPS ao vivo na aba Preview para você.'
           : action === 'open_templates'
             ? 'Abri os modelos de sites e as opções de gerenciamento para você escolher.'
             : action === 'open_studio'
               ? 'Abri o estúdio de edição de foto e vídeo para você.'
-              : 'Oi, eu sou o Jhon. Pode falar comigo.';
+              : action === 'open_memory'
+                ? 'Abri a aba de memória e backup para você.'
+                : action === 'close_workspace'
+                  ? 'Pronto, fechei o terminal para você.'
+                  : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
   const audioBase64 = params.speak
@@ -683,6 +649,9 @@ export async function runRobotMind(params: {
     : null;
 
   return {
+    ...(capturedTranscript !== undefined
+      ? { transcript: capturedTranscript }
+      : {}),
     replyText,
     audioBase64,
     workspaceArtifact,
@@ -707,7 +676,7 @@ export async function analyzeUploadedMedia(params: {
     params.instruction?.trim() ||
     'Analise esta imagem ou quadro de vídeo e sugira ajustes ideais de edição (brilho, contraste, saturação, matiz e vinheta).';
 
-  const prompt = `Você é Jhon, especialista profissional em edição de fotos e vídeos.
+  const prompt = `Você é Jhon, especialista profissional em edição de fotos e vídeos. Responda SEMPRE em português do Brasil (pt-BR).
 Analise a imagem enviada e responda em JSON válido exatamente neste formato:
 {
   "feedback": "Breve análise em português brasileiro com dicas objetivas de edição (máximo 2 frases).",
@@ -723,8 +692,9 @@ Analise a imagem enviada e responda em JSON válido exatamente neste formato:
 Limites numéricos: brightness (60..160, padrão 100), contrast (60..160, padrão 100), saturation (0..200, padrão 100), hue (-180..180, padrão 0), vignette (0..80, padrão 0).
 Pedido do usuário: ${userInstruction}`;
 
+  const mediaRouters = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
   let lastError: unknown = null;
-  for (const model of MIND_ROUTERS) {
+  for (const model of mediaRouters) {
     try {
       const response = await ai.models.generateContent({
         model,
@@ -740,6 +710,7 @@ Pedido do usuário: ${userInstruction}`;
           ],
         },
         config: {
+          ...getFastThinkingConfig(model),
           responseMimeType: 'application/json',
         },
       });

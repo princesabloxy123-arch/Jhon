@@ -7,6 +7,7 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { buildRobotHead } from '../scene/robotHead';
+import { buildThinkingBrain } from '../scene/thinkingBrain';
 import { buildUniverseField } from '../scene/universeField';
 import {
   COSMIC_PALETTES,
@@ -207,9 +208,12 @@ export function HologramCanvas({
     emitterLight.position.set(0, -1.55, 0.55);
     scene.add(emitterLight);
 
-    // Build Procedural 3D Robot Head & Universe Field
+    // Build Procedural 3D Robot Head, Thinking Brain & Universe Field
     const robotHead = buildRobotHead(initPrimary, initSecondary);
     scene.add(robotHead.root);
+
+    const thinkingBrain = buildThinkingBrain(initPrimary, initSecondary);
+    scene.add(thinkingBrain.root);
 
     const universeField = buildUniverseField(
       initPrimary,
@@ -286,6 +290,7 @@ export function HologramCanvas({
     const clock = new THREE.Clock();
     let frameId = 0;
     let disposed = false;
+    let headBlend = 1.0;
 
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
@@ -353,19 +358,41 @@ export function HologramCanvas({
       controls.update();
 
       const activePixelRatio = renderer.getPixelRatio();
+      const isThinkingNow = activityStateRef.current === 'thinking';
 
-      robotHead.update({
+      headBlend = THREE.MathUtils.damp(
+        headBlend,
+        isThinkingNow ? 0.0 : 1.0,
+        12.0,
+        Math.min(delta, 0.1),
+      );
+      if (headBlend < 0.02 && isThinkingNow) {
+        robotHead.root.visible = false;
+      } else {
+        robotHead.root.visible = true;
+        robotHead.root.scale.setScalar(Math.max(0.001, headBlend));
+        robotHead.update({
+          elapsed,
+          delta,
+          pointerX,
+          pointerY,
+          universeSpeed: current.universeSpeed,
+          holoDensity: current.holoDensity,
+          expression: current.expression,
+          activityState: activityStateRef.current,
+          audioLevel: audioLevelRef.current,
+          primaryColor: _targetPrimary,
+          secondaryColor: _targetSecondary,
+          reducedMotion,
+        });
+      }
+
+      thinkingBrain.update({
         elapsed,
         delta,
-        pointerX,
-        pointerY,
-        universeSpeed: current.universeSpeed,
-        holoDensity: current.holoDensity,
-        expression: current.expression,
-        activityState: activityStateRef.current,
-        audioLevel: audioLevelRef.current,
         primaryColor: _targetPrimary,
         secondaryColor: _targetSecondary,
+        thinkingActive: isThinkingNow,
         reducedMotion,
       });
 
@@ -420,6 +447,7 @@ export function HologramCanvas({
       controls.dispose();
 
       robotHead.dispose();
+      thinkingBrain.dispose();
       universeField.dispose();
       envTarget.dispose();
       composer?.dispose();

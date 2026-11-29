@@ -7,6 +7,7 @@ export type CameraPreset = 'frontal' | 'orbital' | 'profile';
 export type RobotActivityState = 'idle' | 'listening' | 'thinking' | 'speaking';
 
 export type WorkspaceTabMode =
+  | 'response'
   | 'preview'
   | 'terminal'
   | 'templates'
