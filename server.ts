@@ -6,6 +6,7 @@ import { createServer as createViteServer } from 'vite';
 import {
   analyzeUploadedMedia,
   runRobotMind,
+  runRobotMindStream,
   transcribeAudioBuffer,
   type HistoryTurn,
 } from './api/_lib/geminiRobot.js';
@@ -177,6 +178,8 @@ async function startServer() {
         message,
         audioBase64,
         mimeType,
+        partialTranscript,
+        stream,
         history,
         speak,
         userLocation,
@@ -185,6 +188,8 @@ async function startServer() {
         message?: unknown;
         audioBase64?: unknown;
         mimeType?: unknown;
+        partialTranscript?: unknown;
+        stream?: unknown;
         history?: unknown;
         speak?: unknown;
         userLocation?: unknown;
@@ -241,16 +246,43 @@ async function startServer() {
           }
         : undefined;
 
-      const result = await runRobotMind({
+      const mindParams = {
         message: hasMessage ? (message as string) : undefined,
         audioBase64: hasAudio ? (audioBase64 as string) : undefined,
         mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
+        partialTranscript:
+          typeof partialTranscript === 'string'
+            ? partialTranscript.slice(0, 4000)
+            : undefined,
         history: safeHistory,
         speak: speak === true,
         userLocation: safeLocation,
         robotConfig: safeRobotConfig,
-      });
+      };
 
+      if (stream === true) {
+        res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-cache, no-transform');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        try {
+          await runRobotMindStream(mindParams, (ev) => {
+            res.write(`${JSON.stringify(ev)}\n`);
+          });
+        } catch (streamErr) {
+          const msg =
+            streamErr instanceof Error
+              ? streamErr.message
+              : 'Erro ao processar inteligência de Jhon.';
+          res.write(`${JSON.stringify({ type: 'error', error: msg })}\n`);
+        } finally {
+          res.end();
+        }
+        return;
+      }
+
+      const result = await runRobotMind(mindParams);
       return res.json(result);
     } catch (error) {
       console.error('Think error:', error);
@@ -258,6 +290,11 @@ async function startServer() {
         error instanceof Error
           ? error.message
           : 'Erro ao processar inteligência de Jhon.';
+      if (res.headersSent) {
+        res.write(`${JSON.stringify({ type: 'error', error: msg })}\n`);
+        res.end();
+        return;
+      }
       return res.status(500).json({ error: msg });
     }
   });

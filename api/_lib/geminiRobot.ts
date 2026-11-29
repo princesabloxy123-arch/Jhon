@@ -48,6 +48,13 @@ export interface ThinkResult {
   activeRouter?: string;
 }
 
+export type ThinkStreamEvent =
+  | { type: 'transcript'; text: string }
+  | { type: 'delta'; text: string }
+  | { type: 'preview'; result: ThinkResult }
+  | { type: 'done'; result: ThinkResult }
+  | { type: 'error'; error: string };
+
 export interface MediaAnalysisResult {
   feedback: string;
   suggestedFilters?: {
@@ -367,11 +374,11 @@ async function synthesizeSpeechWav(
     return null;
   };
 
-  // Cap TTS latency so full voice turn responds within 2-3s; browser speaks pt-BR immediately if TTS exceeds cap
+  // Cap TTS latency so full voice turn responds immediately; browser speaks pt-BR if TTS exceeds cap
   return Promise.race([
     generateTts(),
     new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 1450);
+      setTimeout(() => resolve(null), 1100);
     }),
   ]);
 }
@@ -398,10 +405,11 @@ function needsHeavyBuilder(text: string): boolean {
   );
 }
 
-export async function runRobotMind(params: {
+export interface RunRobotMindParams {
   message?: string;
   audioBase64?: string;
   mimeType?: string;
+  partialTranscript?: string;
   history: HistoryTurn[];
   speak: boolean;
   userLocation?: { lat: number; lng: number };
@@ -409,31 +417,57 @@ export async function runRobotMind(params: {
     robotName?: string;
     robotPersonalityPrompt?: string;
   };
-}): Promise<ThinkResult> {
+}
+
+export async function runRobotMindStream(
+  params: RunRobotMindParams,
+  onEvent?: (event: ThinkStreamEvent) => void,
+): Promise<ThinkResult> {
+  const ai = getGeminiClient();
   let effectiveMessage = (params.message ?? '').trim();
+  const partialHint = (params.partialTranscript ?? '').trim();
   let capturedTranscript: string | undefined;
+  let parallelTranscriptPromise: Promise<string> | null = null;
+
+  const safeAudioMime =
+    params.mimeType && /^audio\/(webm|ogg|mp4|mpeg|wav|aac)/i.test(params.mimeType)
+      ? params.mimeType.split(';')[0]
+      : 'audio/webm';
 
   if (!effectiveMessage && params.audioBase64) {
-    const transcript = await transcribeAudioBuffer(
+    parallelTranscriptPromise = transcribeAudioBuffer(
       params.audioBase64,
-      params.mimeType || 'audio/webm',
-    );
-    capturedTranscript = transcript.trim();
-    if (!capturedTranscript) {
-      return {
-        transcript: '',
-        replyText: '',
-        audioBase64: null,
-        workspaceArtifact: null,
-        citySearchResult: null,
-        links: [],
-        action: null,
-      };
+      safeAudioMime,
+    ).then((t) => {
+      const clean = t.trim();
+      capturedTranscript = clean;
+      onEvent?.({ type: 'transcript', text: clean });
+      return clean;
+    });
+
+    if (partialHint.length >= 3) {
+      // We already have live speech text from progressive capture — start Mind & Transcription in PARALLEL!
+      effectiveMessage = partialHint;
+    } else {
+      const transcript = await parallelTranscriptPromise;
+      if (!transcript) {
+        const emptyResult: ThinkResult = {
+          transcript: '',
+          replyText: '',
+          audioBase64: null,
+          workspaceArtifact: null,
+          citySearchResult: null,
+          links: [],
+          action: null,
+        };
+        onEvent?.({ type: 'done', result: emptyResult });
+        return emptyResult;
+      }
+      effectiveMessage = transcript;
     }
-    effectiveMessage = capturedTranscript;
   }
 
-  if (!effectiveMessage) {
+  if (!effectiveMessage && !params.audioBase64) {
     throw new Error('Mensagem vazia.');
   }
 
@@ -448,19 +482,36 @@ export async function runRobotMind(params: {
       : ''
   }`;
 
-  // Keep recent 10 turns for faster payload & token processing
   const contents: Content[] = params.history.slice(-10).map((turn) => ({
     role: turn.role === 'user' ? 'user' : 'model',
     parts: [{ text: turn.text.slice(0, 2000) }],
   }));
-  contents.push({
-    role: 'user',
-    parts: [
-      {
-        text: `[Responda sempre em Português do Brasil]\n${effectiveMessage}`,
-      },
-    ],
-  });
+
+  if (params.audioBase64 && !params.message && partialHint.length >= 3) {
+    contents.push({
+      role: 'user',
+      parts: [
+        {
+          inlineData: {
+            mimeType: safeAudioMime,
+            data: params.audioBase64,
+          },
+        },
+        {
+          text: `[Responda sempre em Português do Brasil]\nOuça o áudio completo abaixo com atenção (prévia falada: "${partialHint}") e execute ou responda o mais rápido possível.`,
+        },
+      ],
+    });
+  } else {
+    contents.push({
+      role: 'user',
+      parts: [
+        {
+          text: `[Responda sempre em Português do Brasil]\n${effectiveMessage}`,
+        },
+      ],
+    });
+  }
 
   const functionDeclarations = [
     openWorkspacePreviewDeclaration,
@@ -482,72 +533,154 @@ export async function runRobotMind(params: {
     ? [{ googleSearch: {} }, { functionDeclarations }]
     : [{ functionDeclarations }];
 
-  const ai = getGeminiClient();
-
+  type StreamFunctionCall = { name?: string; args?: unknown };
   let selectedRouter: string = orderedRouters[0];
-  let response1: Awaited<ReturnType<typeof ai.models.generateContent>> | null =
-    null;
+  let streamedReply = '';
+  const collectedLinks: GroundingLink[] = [];
+  const seenLinkUris = new Set<string>();
+  const collectedCalls: StreamFunctionCall[] = [];
+  let succeeded = false;
   let lastError: unknown = null;
 
-  for (const model of orderedRouters) {
+  const consumeStream = async (
+    model: string,
+    contentsToSend: Content[],
+    useSearchTool: boolean,
+  ) => {
     const thinkingCfg = getFastThinkingConfig(model);
+    const stream = await ai.models.generateContentStream({
+      model,
+      contents: contentsToSend,
+      config: {
+        systemInstruction: dynamicSystemInstruction,
+        ...thinkingCfg,
+        tools: useSearchTool ? tools : [{ functionDeclarations }],
+        ...(useSearchTool
+          ? { toolConfig: { includeServerSideToolInvocations: true } }
+          : {}),
+      },
+    });
+
+    for await (const chunk of stream) {
+      const deltaText = chunk.text ?? '';
+      if (deltaText) {
+        streamedReply += deltaText;
+        onEvent?.({ type: 'delta', text: deltaText });
+      }
+      if (Array.isArray(chunk.functionCalls)) {
+        for (const fc of chunk.functionCalls) {
+          collectedCalls.push({ name: fc.name, args: fc.args });
+        }
+      }
+      for (const link of extractSafeGroundingLinks(chunk)) {
+        if (!seenLinkUris.has(link.uri)) {
+          seenLinkUris.add(link.uri);
+          collectedLinks.push(link);
+        }
+      }
+    }
+  };
+
+  for (const model of orderedRouters) {
     try {
-      response1 = await ai.models.generateContent({
-        model,
-        contents,
-        config: {
-          systemInstruction: dynamicSystemInstruction,
-          ...thinkingCfg,
-          tools,
-          ...(enableSearch
-            ? { toolConfig: { includeServerSideToolInvocations: true } }
-            : {}),
-        },
-      });
+      await consumeStream(model, contents, enableSearch);
       selectedRouter = model;
+      succeeded = true;
       break;
     } catch (err) {
       lastError = err;
+      streamedReply = '';
+      collectedCalls.length = 0;
       console.warn(
-        `Mind router ${model} fallback:`,
+        `Mind stream router ${model} fallback:`,
         err instanceof Error ? err.message : err,
       );
       if (enableSearch) {
         try {
-          response1 = await ai.models.generateContent({
-            model,
-            contents,
-            config: {
-              systemInstruction: dynamicSystemInstruction,
-              ...thinkingCfg,
-              tools: [{ functionDeclarations }],
-            },
-          });
+          await consumeStream(model, contents, false);
           selectedRouter = `${model}-backup`;
+          succeeded = true;
           break;
         } catch (err2) {
           lastError = err2;
+          streamedReply = '';
+          collectedCalls.length = 0;
+        }
+      }
+      // If parallel audio inlineData failed, fallback immediately to awaited text transcript
+      if (parallelTranscriptPromise) {
+        try {
+          const textTranscript = await parallelTranscriptPromise;
+          if (textTranscript) {
+            const textContents: Content[] = [
+              ...contents.slice(0, -1),
+              {
+                role: 'user',
+                parts: [
+                  {
+                    text: `[Responda sempre em Português do Brasil]\n${textTranscript}`,
+                  },
+                ],
+              },
+            ];
+            await consumeStream(model, textContents, false);
+            selectedRouter = `${model}-text`;
+            succeeded = true;
+            break;
+          }
+        } catch (err3) {
+          lastError = err3;
+          streamedReply = '';
+          collectedCalls.length = 0;
         }
       }
     }
   }
 
-  if (!response1) {
+  if (!succeeded) {
     throw lastError instanceof Error
       ? lastError
       : new Error('Todos os roteadores de inteligência falharam.');
   }
 
-  const links = extractSafeGroundingLinks(response1);
+  if (parallelTranscriptPromise && capturedTranscript === undefined) {
+    try {
+      await parallelTranscriptPromise;
+    } catch {
+      if (partialHint) {
+        capturedTranscript = partialHint;
+      }
+    }
+  }
+
+  if (
+    params.audioBase64 &&
+    !params.message &&
+    capturedTranscript === '' &&
+    !streamedReply.trim() &&
+    collectedCalls.length === 0
+  ) {
+    const emptyResult: ThinkResult = {
+      transcript: '',
+      replyText: '',
+      audioBase64: null,
+      workspaceArtifact: null,
+      citySearchResult: null,
+      links: [],
+      action: null,
+    };
+    onEvent?.({ type: 'done', result: emptyResult });
+    return emptyResult;
+  }
+
+  const finalUserText = capturedTranscript || effectiveMessage;
   let workspaceArtifact: WorkspacePayload | null = null;
   let citySearchResult: CitySearchResult | null = null;
   let action: ThinkResult['action'] = null;
-  let replyText = (response1.text ?? '').trim();
+  let replyText = streamedReply.trim();
 
-  const functionCalls = response1.functionCalls ?? [];
-
-  if (functionCalls.length > 0) {
-    for (const call of functionCalls) {
+  if (collectedCalls.length > 0) {
+    for (const call of collectedCalls) {
       const args = (call.args ?? {}) as Record<string, unknown>;
       if (call.name === 'open_workspace_preview') {
         const rawMode = String(args.mode ?? 'document');
@@ -585,10 +718,7 @@ export async function runRobotMind(params: {
       } else if (call.name === 'open_gps_tab') {
         action = 'open_gps';
       } else if (call.name === 'search_city_photos_and_gps') {
-        const cityQuery = String(args.cityQuery ?? effectiveMessage).slice(
-          0,
-          180,
-        );
+        const cityQuery = String(args.cityQuery ?? finalUserText).slice(0, 180);
         try {
           citySearchResult = await searchCityPhotosAndPlace(
             cityQuery,
@@ -606,9 +736,9 @@ export async function runRobotMind(params: {
   }
 
   if (workspaceArtifact) {
-    workspaceArtifact.links = links;
+    workspaceArtifact.links = collectedLinks;
   } else if (
-    links.length > 0 &&
+    collectedLinks.length > 0 &&
     action !== 'close_workspace' &&
     action !== 'open_photos' &&
     action !== 'open_gps'
@@ -617,7 +747,7 @@ export async function runRobotMind(params: {
       title: `Pesquisa de ${effectiveName}`,
       mode: 'links',
       summary: replyText,
-      links,
+      links: collectedLinks,
     };
     action = 'open_workspace';
   }
@@ -644,22 +774,39 @@ export async function runRobotMind(params: {
                   : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
-  const audioBase64 = params.speak
-    ? await synthesizeSpeechWav(ai, replyText)
-    : null;
-
-  return {
+  const baseResult: ThinkResult = {
     ...(capturedTranscript !== undefined
       ? { transcript: capturedTranscript }
       : {}),
     replyText,
-    audioBase64,
+    audioBase64: null,
     workspaceArtifact,
     citySearchResult,
-    links,
+    links: collectedLinks,
     action,
     activeRouter: selectedRouter,
   };
+
+  // Emit instant preview BEFORE waiting for TTS audio synthesis!
+  onEvent?.({ type: 'preview', result: baseResult });
+
+  const audioBase64 = params.speak
+    ? await synthesizeSpeechWav(ai, replyText)
+    : null;
+
+  const finalResult: ThinkResult = {
+    ...baseResult,
+    audioBase64,
+  };
+
+  onEvent?.({ type: 'done', result: finalResult });
+  return finalResult;
+}
+
+export async function runRobotMind(
+  params: RunRobotMindParams,
+): Promise<ThinkResult> {
+  return runRobotMindStream(params);
 }
 
 export async function analyzeUploadedMedia(params: {

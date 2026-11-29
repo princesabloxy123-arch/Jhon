@@ -1,4 +1,8 @@
-import { runRobotMind, type HistoryTurn } from '../_lib/geminiRobot.js';
+import {
+  runRobotMind,
+  runRobotMindStream,
+  type HistoryTurn,
+} from '../_lib/geminiRobot.js';
 
 interface ReqLike {
   method?: string;
@@ -6,6 +10,8 @@ interface ReqLike {
     message?: unknown;
     audioBase64?: unknown;
     mimeType?: unknown;
+    partialTranscript?: unknown;
+    stream?: unknown;
     history?: unknown;
     speak?: unknown;
     userLocation?: unknown;
@@ -14,6 +20,11 @@ interface ReqLike {
 }
 
 interface ResLike {
+  headersSent?: boolean;
+  setHeader?: (name: string, value: string) => void;
+  flushHeaders?: () => void;
+  write?: (chunk: string) => void;
+  end?: () => void;
   status: (code: number) => { json: (body: unknown) => void };
 }
 
@@ -27,6 +38,8 @@ export default async function handler(req: ReqLike, res: ResLike) {
       message,
       audioBase64,
       mimeType,
+      partialTranscript,
+      stream,
       history,
       speak,
       userLocation,
@@ -83,16 +96,43 @@ export default async function handler(req: ReqLike, res: ResLike) {
         }
       : undefined;
 
-    const result = await runRobotMind({
+    const mindParams = {
       message: hasMessage ? (message as string) : undefined,
       audioBase64: hasAudio ? (audioBase64 as string) : undefined,
       mimeType: typeof mimeType === 'string' ? mimeType : 'audio/webm',
+      partialTranscript:
+        typeof partialTranscript === 'string'
+          ? partialTranscript.slice(0, 4000)
+          : undefined,
       history: safeHistory,
       speak: speak === true,
       userLocation: safeLocation,
       robotConfig: safeRobotConfig,
-    });
+    };
 
+    if (stream === true && typeof res.write === 'function' && typeof res.end === 'function') {
+      res.setHeader?.('Content-Type', 'application/x-ndjson; charset=utf-8');
+      res.setHeader?.('Cache-Control', 'no-cache, no-transform');
+      res.setHeader?.('Connection', 'keep-alive');
+      res.flushHeaders?.();
+
+      try {
+        await runRobotMindStream(mindParams, (ev) => {
+          res.write?.(`${JSON.stringify(ev)}\n`);
+        });
+      } catch (streamErr) {
+        const msg =
+          streamErr instanceof Error
+            ? streamErr.message
+            : 'Erro ao processar inteligência do robô.';
+        res.write?.(`${JSON.stringify({ type: 'error', error: msg })}\n`);
+      } finally {
+        res.end();
+      }
+      return;
+    }
+
+    const result = await runRobotMind(mindParams);
     return res.status(200).json(result);
   } catch (error) {
     console.error('Vercel think error:', error);
@@ -100,6 +140,11 @@ export default async function handler(req: ReqLike, res: ResLike) {
       error instanceof Error
         ? error.message
         : 'Erro ao processar inteligência do robô.';
+    if (res.headersSent && typeof res.write === 'function' && typeof res.end === 'function') {
+      res.write(`${JSON.stringify({ type: 'error', error: msg })}\n`);
+      res.end();
+      return;
+    }
     return res.status(500).json({ error: msg });
   }
 }

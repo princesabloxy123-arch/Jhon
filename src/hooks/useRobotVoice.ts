@@ -1,9 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { RobotActivityState } from '../types/hologram';
 
+export interface SpeechCaptureMeta {
+  seqId: number;
+  usedSpeculative: boolean;
+}
+
 interface UseRobotVoiceOptions {
   activityState: RobotActivityState;
-  onSpeechCaptured: (audioBase64: string, mimeType: string) => Promise<void>;
+  onSpeechCaptured: (
+    audioBase64: string,
+    mimeType: string,
+    meta: SpeechCaptureMeta,
+  ) => Promise<void>;
+  onSpeechProgress?: (
+    audioBase64: string,
+    mimeType: string,
+    seqId: number,
+  ) => void;
+  onSpeculativeStart?: (
+    audioBase64: string,
+    mimeType: string,
+    seqId: number,
+  ) => void;
+  onSpeculativeCancel?: (seqId: number) => void;
 }
 
 const MIN_SPEECH_START_RMS = 0.0065;
@@ -11,6 +31,8 @@ const MIN_SPEECH_CONTINUE_RMS = 0.0032;
 const BOOST_SPEECH_START_RMS = 0.0022;
 const BOOST_SPEECH_CONTINUE_RMS = 0.0011;
 const SILENCE_HANGOVER_MS = 1650;
+const SPECULATIVE_START_MS = 520;
+const PROGRESS_INTERVAL_MS = 1350;
 const PAUSE_INDICATOR_MS = 400;
 const MIN_UTTERANCE_MS = 320;
 const MAX_UTTERANCE_MS = 45000;
@@ -79,6 +101,9 @@ function getAudioContextCtor(): typeof AudioContext | null {
 export function useRobotVoice({
   activityState,
   onSpeechCaptured,
+  onSpeechProgress,
+  onSpeculativeStart,
+  onSpeculativeCancel,
 }: UseRobotVoiceOptions) {
   const [micEnabled, setMicEnabled] = useState(true);
   const [highSensitivity, setHighSensitivity] = useState(true);
@@ -100,6 +125,10 @@ export function useRobotVoice({
   const speakerEnabledRef = useRef<boolean>(true);
   const activityStateRef = useRef<RobotActivityState>(activityState);
   const onSpeechCapturedRef = useRef(onSpeechCaptured);
+  const onSpeechProgressRef = useRef(onSpeechProgress);
+  const onSpeculativeStartRef = useRef(onSpeculativeStart);
+  const onSpeculativeCancelRef = useRef(onSpeculativeCancel);
+  const utteranceSeqRef = useRef<number>(0);
 
   const streamRef = useRef<MediaStream | null>(null);
   const boostedStreamRef = useRef<MediaStream | null>(null);
@@ -157,7 +186,15 @@ export function useRobotVoice({
 
   useEffect(() => {
     onSpeechCapturedRef.current = onSpeechCaptured;
-  }, [onSpeechCaptured]);
+    onSpeechProgressRef.current = onSpeechProgress;
+    onSpeculativeStartRef.current = onSpeculativeStart;
+    onSpeculativeCancelRef.current = onSpeculativeCancel;
+  }, [
+    onSpeechCaptured,
+    onSpeechProgress,
+    onSpeculativeStart,
+    onSpeculativeCancel,
+  ]);
 
   const unlockOutputAudio = useCallback(() => {
     const AudioCtx = getAudioContextCtor();
@@ -325,8 +362,30 @@ export function useRobotVoice({
       let isRecording = false;
       let recordStartedAt = 0;
       let lastSpeechAt = 0;
+      let lastProgressAt = 0;
+      let lastProgressChunkCount = 0;
+      let speculativeTriggered = false;
+      let currentUtteranceSeq = 0;
+      let currentMimeType = preferredMime || 'audio/webm';
       let noiseFloor = 0.003;
       let chunks: BlobPart[] = [];
+
+      const emitProgressSnapshot = (kind: 'progress' | 'speculative') => {
+        if (!isRecording || chunks.length === 0) return;
+        const snapshot = new Blob(chunks.slice(), { type: currentMimeType });
+        if (snapshot.size < 800) return;
+        const seqId = currentUtteranceSeq;
+        void blobToBase64(snapshot)
+          .then((b64) => {
+            if (!isRecording || currentUtteranceSeq !== seqId) return;
+            if (kind === 'speculative') {
+              onSpeculativeStartRef.current?.(b64, currentMimeType, seqId);
+            } else {
+              onSpeechProgressRef.current?.(b64, currentMimeType, seqId);
+            }
+          })
+          .catch(() => {});
+      };
 
       const beginUtterance = () => {
         const recordStream =
@@ -338,6 +397,11 @@ export function useRobotVoice({
             ? new MediaRecorder(recordStream, { mimeType: preferredMime })
             : new MediaRecorder(recordStream);
           const actualMime = recorder.mimeType || preferredMime || 'audio/webm';
+          currentMimeType = actualMime;
+          const seqId = ++utteranceSeqRef.current;
+          currentUtteranceSeq = seqId;
+          speculativeTriggered = false;
+          lastProgressChunkCount = 0;
           chunks = [];
 
           recorder.ondataavailable = (e) => {
@@ -348,8 +412,10 @@ export function useRobotVoice({
           recorder.onstop = async () => {
             const duration = performance.now() - recordStartedAt;
             const recordedChunks = chunks;
+            const usedSpeculative = speculativeTriggered;
             chunks = [];
             isRecording = false;
+            speculativeTriggered = false;
             recorderRef.current = null;
             setIsHearingSpeech(false);
             setIsWaitingSpeechEnd(false);
@@ -363,15 +429,26 @@ export function useRobotVoice({
               duration < MIN_UTTERANCE_MS ||
               recordedChunks.length === 0
             ) {
+              if (usedSpeculative) {
+                onSpeculativeCancelRef.current?.(seqId);
+              }
               return;
             }
 
             const blob = new Blob(recordedChunks, { type: actualMime });
-            if (blob.size < 800) return;
+            if (blob.size < 800) {
+              if (usedSpeculative) {
+                onSpeculativeCancelRef.current?.(seqId);
+              }
+              return;
+            }
 
             try {
               const b64 = await blobToBase64(blob);
-              await onSpeechCapturedRef.current(b64, actualMime);
+              await onSpeechCapturedRef.current(b64, actualMime, {
+                seqId,
+                usedSpeculative,
+              });
             } catch (err) {
               console.error('Speech capture error:', err);
             }
@@ -382,6 +459,7 @@ export function useRobotVoice({
           isRecording = true;
           recordStartedAt = performance.now();
           lastSpeechAt = recordStartedAt;
+          lastProgressAt = recordStartedAt;
           setIsHearingSpeech(true);
         } catch (err) {
           console.error('MediaRecorder start error:', err);
@@ -443,9 +521,35 @@ export function useRobotVoice({
             if (rms > continueThreshold) {
               lastSpeechAt = now;
               setIsWaitingSpeechEnd(false);
+              if (speculativeTriggered) {
+                speculativeTriggered = false;
+                onSpeculativeCancelRef.current?.(currentUtteranceSeq);
+              }
             } else if (now - lastSpeechAt > PAUSE_INDICATOR_MS) {
               setIsWaitingSpeechEnd(true);
             }
+
+            // Live real-time transcription snapshots while user is still speaking
+            if (
+              now - lastProgressAt >= PROGRESS_INTERVAL_MS &&
+              chunks.length > lastProgressChunkCount
+            ) {
+              lastProgressAt = now;
+              lastProgressChunkCount = chunks.length;
+              emitProgressSnapshot('progress');
+            }
+
+            // Early speculative task execution at 520ms pause while mic stays open up to 1650ms
+            if (
+              !speculativeTriggered &&
+              now - lastSpeechAt >= SPECULATIVE_START_MS &&
+              now - recordStartedAt >= MIN_UTTERANCE_MS &&
+              chunks.length > 0
+            ) {
+              speculativeTriggered = true;
+              emitProgressSnapshot('speculative');
+            }
+
             if (
               now - lastSpeechAt > SILENCE_HANGOVER_MS ||
               now - recordStartedAt > MAX_UTTERANCE_MS

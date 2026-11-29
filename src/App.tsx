@@ -36,7 +36,10 @@ import {
   loadSiteLocalFallback,
   saveSiteLocalFallback,
 } from './data/siteTemplates';
-import { useRobotVoice } from './hooks/useRobotVoice';
+import {
+  useRobotVoice,
+  type SpeechCaptureMeta,
+} from './hooks/useRobotVoice';
 import { auth, googleProvider } from './lib/firebase';
 import {
   DEFAULT_PLATFORM_CONFIG,
@@ -593,131 +596,155 @@ export default function App() {
     return true;
   }, []);
 
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [streamingReply, setStreamingReply] = useState('');
+  const liveTranscriptRef = useRef('');
+  const progressAbortRef = useRef<AbortController | null>(null);
+  const speculativeTaskRef = useRef<{
+    seqId: number;
+    controller: AbortController;
+    previewResult: ThinkApiResponse | null;
+    doneResult: ThinkApiResponse | null;
+    transcript: string;
+    deltaText: string;
+    promise: Promise<{
+      previewResult: ThinkApiResponse | null;
+      doneResult: ThinkApiResponse;
+    }>;
+  } | null>(null);
+
   const applyThinkResponse = useCallback(
-    async (data: ThinkApiResponse, activeUid: string | null) => {
+    async (
+      data: ThinkApiResponse,
+      activeUid: string | null,
+      options?: { skipAudio?: boolean; skipVisualApply?: boolean },
+    ) => {
       const replyText =
         data.replyText?.trim() || 'Oi, eu sou o Jhon. Pode falar comigo.';
 
-      let savedArtifact: WorkspaceArtifact | null = null;
-      let handledTab = false;
+      if (!options?.skipVisualApply) {
+        let savedArtifact: WorkspaceArtifact | null = null;
+        let handledTab = false;
 
-      if (data.citySearchResult) {
-        if (data.citySearchResult.quotaExceeded) {
-          window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
-        } else {
-          setCitySearch(data.citySearchResult);
+        if (data.citySearchResult) {
+          if (data.citySearchResult.quotaExceeded) {
+            window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
+          } else {
+            setCitySearch(data.citySearchResult);
+            setActiveTab('preview');
+            setPreviewSubMode('photos');
+            setWorkspaceOpen(true);
+            handledTab = true;
+          }
+        }
+
+        if (data.workspaceArtifact) {
+          savedArtifact = {
+            id: generateSafeId('art'),
+            title: data.workspaceArtifact.title,
+            mode: data.workspaceArtifact.mode,
+            htmlContent: data.workspaceArtifact.htmlContent,
+            codeOrTerminal: data.workspaceArtifact.codeOrTerminal,
+            summary: data.workspaceArtifact.summary,
+            links: data.workspaceArtifact.links ?? [],
+            createdAtMs: Date.now(),
+          };
+
+          setCurrentArtifact(savedArtifact);
+          setArtifacts((prev) => [savedArtifact!, ...prev]);
+
+          if (savedArtifact.htmlContent && publishSiteRef.current) {
+            try {
+              const autoSite = await publishSiteRef.current({
+                title: savedArtifact.title,
+                category: 'Criado por Jhon',
+                htmlContent: savedArtifact.htmlContent,
+                adminConfig: {
+                  businessName: savedArtifact.title,
+                  headline: savedArtifact.title,
+                  subheadline:
+                    savedArtifact.summary?.slice(0, 240) ||
+                    'Projeto personalizado gerado por Jhon',
+                  primaryColor: '#38bdf8',
+                  contactInfo: platformConfigRef.current.adminWhatsapp || '',
+                  footerText: `${savedArtifact.title} • Configurável na Dashboard Jhon`,
+                  modules: ['Personalizado IA', 'Link Editável', 'Dashboard Ativa'],
+                },
+              });
+              setActiveSiteId(autoSite.id);
+            } catch {
+              setActiveSiteId(null);
+            }
+            setPreviewSubMode('site');
+            setActiveTab('preview');
+          } else {
+            setActiveSiteId(null);
+            setPreviewSubMode('site');
+            setActiveTab(
+              savedArtifact.mode === 'document' ? 'response' : savedArtifact.mode,
+            );
+          }
+          setWorkspaceOpen(true);
+          handledTab = true;
+
+          if (activeUid) {
+            void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
+              console.error(e),
+            );
+          }
+        } else if (data.action === 'open_gps') {
+          setActiveTab('preview');
+          setPreviewSubMode('gps');
+          setWorkspaceOpen(true);
+          handledTab = true;
+        } else if (data.action === 'open_photos') {
           setActiveTab('preview');
           setPreviewSubMode('photos');
           setWorkspaceOpen(true);
           handledTab = true;
+        } else if (data.action === 'open_memory') {
+          setActiveTab('memory');
+          setWorkspaceOpen(true);
+          handledTab = true;
+        } else if (data.action === 'open_templates') {
+          setActiveTab('templates');
+          setWorkspaceOpen(true);
+          handledTab = true;
+        } else if (data.action === 'open_studio') {
+          setActiveTab('studio');
+          setWorkspaceOpen(true);
+          handledTab = true;
+        } else if (data.action === 'close_workspace') {
+          setWorkspaceOpen(false);
+          handledTab = true;
         }
-      }
 
-      if (data.workspaceArtifact) {
-        savedArtifact = {
-          id: generateSafeId('art'),
-          title: data.workspaceArtifact.title,
-          mode: data.workspaceArtifact.mode,
-          htmlContent: data.workspaceArtifact.htmlContent,
-          codeOrTerminal: data.workspaceArtifact.codeOrTerminal,
-          summary: data.workspaceArtifact.summary,
-          links: data.workspaceArtifact.links ?? [],
+        const robotMsg: ConversationMessage = {
+          id: generateSafeId('r'),
+          role: 'robot',
+          text: replyText,
+          hasArtifact: Boolean(savedArtifact),
+          artifactId: savedArtifact?.id,
           createdAtMs: Date.now(),
         };
 
-        setCurrentArtifact(savedArtifact);
-        setArtifacts((prev) => [savedArtifact!, ...prev]);
-
-        if (savedArtifact.htmlContent && publishSiteRef.current) {
-          try {
-            const autoSite = await publishSiteRef.current({
-              title: savedArtifact.title,
-              category: 'Criado por Jhon',
-              htmlContent: savedArtifact.htmlContent,
-              adminConfig: {
-                businessName: savedArtifact.title,
-                headline: savedArtifact.title,
-                subheadline:
-                  savedArtifact.summary?.slice(0, 240) ||
-                  'Projeto personalizado gerado por Jhon',
-                primaryColor: '#38bdf8',
-                contactInfo: platformConfigRef.current.adminWhatsapp || '',
-                footerText: `${savedArtifact.title} • Configurável na Dashboard Jhon`,
-                modules: ['Personalizado IA', 'Link Editável', 'Dashboard Ativa'],
-              },
-            });
-            setActiveSiteId(autoSite.id);
-          } catch {
-            setActiveSiteId(null);
-          }
-          setPreviewSubMode('site');
-          setActiveTab('preview');
-        } else {
-          setActiveSiteId(null);
-          setPreviewSubMode('site');
-          setActiveTab(
-            savedArtifact.mode === 'document' ? 'response' : savedArtifact.mode,
-          );
-        }
-        setWorkspaceOpen(true);
-        handledTab = true;
-
+        setMessages((prev) => [...prev, robotMsg]);
         if (activeUid) {
-          void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
+          void saveConversationTurnToDb(activeUid, robotMsg).catch((e) =>
             console.error(e),
           );
         }
-      } else if (data.action === 'open_gps') {
-        setActiveTab('preview');
-        setPreviewSubMode('gps');
-        setWorkspaceOpen(true);
-        handledTab = true;
-      } else if (data.action === 'open_photos') {
-        setActiveTab('preview');
-        setPreviewSubMode('photos');
-        setWorkspaceOpen(true);
-        handledTab = true;
-      } else if (data.action === 'open_memory') {
-        setActiveTab('memory');
-        setWorkspaceOpen(true);
-        handledTab = true;
-      } else if (data.action === 'open_templates') {
-        setActiveTab('templates');
-        setWorkspaceOpen(true);
-        handledTab = true;
-      } else if (data.action === 'open_studio') {
-        setActiveTab('studio');
-        setWorkspaceOpen(true);
-        handledTab = true;
-      } else if (data.action === 'close_workspace') {
-        setWorkspaceOpen(false);
-        handledTab = true;
+
+        // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
+        setIsThinking(false);
+        setStreamingReply('');
+        if (!handledTab) {
+          setActiveTab('response');
+          setWorkspaceOpen(true);
+        }
       }
 
-      const robotMsg: ConversationMessage = {
-        id: generateSafeId('r'),
-        role: 'robot',
-        text: replyText,
-        hasArtifact: Boolean(savedArtifact),
-        artifactId: savedArtifact?.id,
-        createdAtMs: Date.now(),
-      };
-
-      setMessages((prev) => [...prev, robotMsg]);
-      if (activeUid) {
-        void saveConversationTurnToDb(activeUid, robotMsg).catch((e) =>
-          console.error(e),
-        );
-      }
-
-      // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
-      setIsThinking(false);
-      if (!handledTab) {
-        setActiveTab('response');
-        setWorkspaceOpen(true);
-      }
-
-      if (speakerEnabledRef.current) {
+      if (!options?.skipAudio && speakerEnabledRef.current) {
         setIsSpeaking(true);
         try {
           await playAudioRef.current(data.audioBase64 ?? null, replyText);
@@ -725,6 +752,102 @@ export default function App() {
           setIsSpeaking(false);
         }
       }
+    },
+    [],
+  );
+
+  const fetchThinkStream = useCallback(
+    async (
+      bodyPayload: Record<string, unknown>,
+      callbacks: {
+        signal?: AbortSignal;
+        onTranscript?: (text: string) => void;
+        onDelta?: (delta: string) => void;
+        onPreview?: (result: ThinkApiResponse) => Promise<void> | void;
+      },
+    ): Promise<{
+      previewResult: ThinkApiResponse | null;
+      doneResult: ThinkApiResponse;
+    }> => {
+      const res = await fetch('/api/robot/think', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: callbacks.signal,
+        body: JSON.stringify({ ...bodyPayload, stream: true }),
+      });
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          error?: string;
+        };
+        throw new Error(errBody.error || 'Erro ao processar resposta de Jhon.');
+      }
+
+      if (!contentType.includes('ndjson') || !res.body) {
+        const jsonData = (await res.json()) as ThinkApiResponse;
+        if (jsonData.transcript) callbacks.onTranscript?.(jsonData.transcript);
+        await callbacks.onPreview?.(jsonData);
+        return { previewResult: jsonData, doneResult: jsonData };
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let previewResult: ThinkApiResponse | null = null;
+      let doneResult: ThinkApiResponse | null = null;
+
+      const processLine = async (line: string) => {
+        const trimmed = line.trim();
+        if (!trimmed) return;
+        const ev = JSON.parse(trimmed) as
+          | { type: 'transcript'; text: string }
+          | { type: 'delta'; text: string }
+          | { type: 'preview'; result: ThinkApiResponse }
+          | { type: 'done'; result: ThinkApiResponse }
+          | { type: 'error'; error: string };
+
+        if (ev.type === 'error') {
+          throw new Error(ev.error || 'Erro no streaming de Jhon.');
+        } else if (ev.type === 'transcript') {
+          callbacks.onTranscript?.(ev.text);
+        } else if (ev.type === 'delta') {
+          callbacks.onDelta?.(ev.text);
+        } else if (ev.type === 'preview') {
+          previewResult = ev.result;
+          await callbacks.onPreview?.(ev.result);
+        } else if (ev.type === 'done') {
+          doneResult = ev.result;
+        }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (value) {
+          buffer += decoder.decode(value, { stream: !done });
+          let nl = buffer.indexOf('\n');
+          while (nl >= 0) {
+            const line = buffer.slice(0, nl);
+            buffer = buffer.slice(nl + 1);
+            await processLine(line);
+            nl = buffer.indexOf('\n');
+          }
+        }
+        if (done) break;
+      }
+
+      if (buffer.trim()) {
+        await processLine(buffer);
+      }
+
+      if (!doneResult && !previewResult) {
+        throw new Error('Resposta vazia do servidor.');
+      }
+
+      return {
+        previewResult,
+        doneResult: doneResult ?? previewResult!,
+      };
     },
     [],
   );
@@ -738,6 +861,10 @@ export default function App() {
       if (!allowed) return;
 
       setIsThinking(true);
+      setStreamingReply('');
+      setLiveTranscript('');
+      liveTranscriptRef.current = '';
+
       const userMsgId = generateSafeId('u');
       const userMsg: ConversationMessage = {
         id: userMsgId,
@@ -764,10 +891,9 @@ export default function App() {
           text: m.text,
         }));
 
-        const res = await fetch('/api/robot/think', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        let appliedPreview = false;
+        const { doneResult } = await fetchThinkStream(
+          {
             message: cleanText,
             history: historyPayload,
             speak: speakerEnabledRef.current,
@@ -777,17 +903,22 @@ export default function App() {
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
             },
-          }),
+          },
+          {
+            onDelta: (delta) => setStreamingReply((prev) => prev + delta),
+            onPreview: async (preview) => {
+              appliedPreview = true;
+              await applyThinkResponse(preview, activeUid, { skipAudio: true });
+            },
+          },
+        );
+
+        await applyThinkResponse(doneResult, activeUid, {
+          skipVisualApply: appliedPreview,
         });
-
-        const data = (await res.json()) as ThinkApiResponse;
-        if (!res.ok) {
-          throw new Error(data.error || 'Erro ao processar resposta de Jhon.');
-        }
-
-        await applyThinkResponse(data, activeUid);
       } catch (err) {
         setIsThinking(false);
+        setStreamingReply('');
         const errText =
           err instanceof Error
             ? err.message
@@ -810,11 +941,151 @@ export default function App() {
         }
       }
     },
-    [applyThinkResponse, consumeSearchQuota],
+    [applyThinkResponse, consumeSearchQuota, fetchThinkStream],
+  );
+
+  const handleSpeechProgress = useCallback(
+    (audioBase64: string, mimeType: string) => {
+      if (
+        platformUserRef.current?.isBlocked &&
+        !adminUnlockedRef.current &&
+        !isOwnerAdminRef.current
+      ) {
+        return;
+      }
+
+      progressAbortRef.current?.abort();
+      const controller = new AbortController();
+      progressAbortRef.current = controller;
+
+      void fetch('/api/robot/transcribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({ audioBase64, mimeType }),
+      })
+        .then(async (r) => {
+          if (!r.ok) return;
+          const d = (await r.json()) as { text?: string };
+          const clean = (d.text ?? '').trim();
+          if (clean) {
+            liveTranscriptRef.current = clean;
+            setLiveTranscript(clean);
+          }
+        })
+        .catch(() => {
+          // Ignore aborted progress snapshots
+        });
+    },
+    [],
+  );
+
+  const handleSpeculativeCancel = useCallback((seqId: number) => {
+    const active = speculativeTaskRef.current;
+    if (active && active.seqId === seqId) {
+      active.controller.abort();
+      speculativeTaskRef.current = null;
+      setStreamingReply('');
+    }
+  }, []);
+
+  const handleSpeculativeStart = useCallback(
+    (audioBase64: string, mimeType: string, seqId: number) => {
+      if (
+        platformUserRef.current?.isBlocked &&
+        !adminUnlockedRef.current &&
+        !isOwnerAdminRef.current
+      ) {
+        return;
+      }
+      if (!isPackageUnlockedRef.current) {
+        const used =
+          platformUserRef.current?.searchCount ?? localSearchCountRef.current;
+        const maxFree = platformConfigRef.current.maxFreeSearches || 10;
+        if (used >= maxFree) return;
+      }
+
+      if (speculativeTaskRef.current) {
+        speculativeTaskRef.current.controller.abort();
+      }
+
+      const controller = new AbortController();
+      const historyPayload = messagesRef.current.slice(-10).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+
+      const entry: NonNullable<typeof speculativeTaskRef.current> = {
+        seqId,
+        controller,
+        previewResult: null,
+        doneResult: null,
+        transcript: liveTranscriptRef.current,
+        deltaText: '',
+        promise: Promise.resolve({
+          previewResult: null,
+          doneResult: {
+            replyText: '',
+            audioBase64: null,
+            workspaceArtifact: null,
+            links: [],
+            action: null,
+          },
+        }),
+      };
+
+      entry.promise = fetchThinkStream(
+        {
+          audioBase64,
+          mimeType,
+          partialTranscript: liveTranscriptRef.current || undefined,
+          history: historyPayload,
+          speak: speakerEnabledRef.current,
+          userLocation: userLocationRef.current ?? undefined,
+          robotConfig: {
+            robotName: platformConfigRef.current.robotName,
+            robotPersonalityPrompt:
+              platformConfigRef.current.robotPersonalityPrompt,
+          },
+        },
+        {
+          signal: controller.signal,
+          onTranscript: (t) => {
+            if (speculativeTaskRef.current?.seqId === seqId && t.trim()) {
+              entry.transcript = t.trim();
+              liveTranscriptRef.current = t.trim();
+              setLiveTranscript(t.trim());
+            }
+          },
+          onDelta: (delta) => {
+            if (speculativeTaskRef.current?.seqId === seqId) {
+              entry.deltaText += delta;
+              setStreamingReply(entry.deltaText);
+            }
+          },
+          onPreview: (preview) => {
+            if (speculativeTaskRef.current?.seqId === seqId) {
+              entry.previewResult = preview;
+            }
+          },
+        },
+      ).then((res) => {
+        entry.previewResult = res.previewResult;
+        entry.doneResult = res.doneResult;
+        return res;
+      });
+
+      // Prevent unhandled rejection if aborted early when user resumes speaking
+      entry.promise.catch(() => {});
+      speculativeTaskRef.current = entry;
+    },
+    [fetchThinkStream],
   );
 
   const handleSpeechCaptured = useCallback(
-    async (audioBase64: string, mimeType: string) => {
+    async (audioBase64: string, mimeType: string, meta: SpeechCaptureMeta) => {
+      progressAbortRef.current?.abort();
+
       if (
         platformUserRef.current?.isBlocked &&
         !adminUnlockedRef.current &&
@@ -827,6 +1098,7 @@ export default function App() {
           platformUserRef.current?.searchCount ?? localSearchCountRef.current;
         const maxFree = platformConfigRef.current.maxFreeSearches || 10;
         if (used >= maxFree) {
+          handleSpeculativeCancel(meta.seqId);
           setPaywallReason('search_limit');
           setPaywallOpen(true);
           return;
@@ -834,18 +1106,110 @@ export default function App() {
       }
 
       setIsThinking(true);
+      const activeUid = isAuthorizedUser(userRef.current)
+        ? userRef.current.uid
+        : null;
+
       try {
+        const existingSpec = speculativeTaskRef.current;
+        if (meta.usedSpeculative && existingSpec?.seqId === meta.seqId) {
+          speculativeTaskRef.current = null;
+          if (existingSpec.deltaText) {
+            setStreamingReply(existingSpec.deltaText);
+          }
+
+          let userTurnSaved = false;
+          const commitUserTranscript = (rawTranscript: string) => {
+            const clean = rawTranscript.trim();
+            if (!clean || userTurnSaved) return;
+            userTurnSaved = true;
+            void consumeSearchQuota();
+            const userMsg: ConversationMessage = {
+              id: generateSafeId('u'),
+              role: 'user',
+              text: clean,
+              hasArtifact: false,
+              createdAtMs: Date.now(),
+            };
+            setMessages((prev) => [...prev, userMsg]);
+            if (activeUid) {
+              void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
+                console.error(e),
+              );
+            }
+          };
+
+          const { previewResult, doneResult } = await existingSpec.promise;
+          const finalTranscript = (
+            doneResult.transcript ??
+            previewResult?.transcript ??
+            existingSpec.transcript ??
+            liveTranscriptRef.current
+          ).trim();
+
+          if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
+            setIsThinking(false);
+            setStreamingReply('');
+            setLiveTranscript('');
+            liveTranscriptRef.current = '';
+            return;
+          }
+
+          commitUserTranscript(finalTranscript || 'Comando de voz');
+          setLiveTranscript('');
+          liveTranscriptRef.current = '';
+
+          if (previewResult) {
+            await applyThinkResponse(previewResult, activeUid, {
+              skipAudio: true,
+            });
+            await applyThinkResponse(doneResult, activeUid, {
+              skipVisualApply: true,
+            });
+          } else {
+            await applyThinkResponse(doneResult, activeUid);
+          }
+          return;
+        }
+
+        if (existingSpec) {
+          existingSpec.controller.abort();
+          speculativeTaskRef.current = null;
+        }
+        setStreamingReply('');
+
         const historyPayload = messagesRef.current.slice(-10).map((m) => ({
           role: m.role,
           text: m.text,
         }));
 
-        const res = await fetch('/api/robot/think', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
+        let userTurnSaved = false;
+        let appliedPreview = false;
+        const commitUserTranscript = (rawTranscript: string) => {
+          const clean = rawTranscript.trim();
+          if (!clean || userTurnSaved) return;
+          userTurnSaved = true;
+          void consumeSearchQuota();
+          const userMsg: ConversationMessage = {
+            id: generateSafeId('u'),
+            role: 'user',
+            text: clean,
+            hasArtifact: false,
+            createdAtMs: Date.now(),
+          };
+          setMessages((prev) => [...prev, userMsg]);
+          if (activeUid) {
+            void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
+              console.error(e),
+            );
+          }
+        };
+
+        const { doneResult } = await fetchThinkStream(
+          {
             audioBase64,
             mimeType,
+            partialTranscript: liveTranscriptRef.current || undefined,
             history: historyPayload,
             speak: speakerEnabledRef.current,
             userLocation: userLocationRef.current ?? undefined,
@@ -854,46 +1218,63 @@ export default function App() {
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
             },
-          }),
-        });
+          },
+          {
+            onTranscript: (t) => {
+              if (t.trim()) {
+                liveTranscriptRef.current = t.trim();
+                setLiveTranscript(t.trim());
+                commitUserTranscript(t);
+              }
+            },
+            onDelta: (delta) => setStreamingReply((prev) => prev + delta),
+            onPreview: async (preview) => {
+              const t = (
+                preview.transcript ?? liveTranscriptRef.current
+              ).trim();
+              if (t) commitUserTranscript(t);
+              if (t || (preview.replyText ?? '').trim()) {
+                appliedPreview = true;
+                await applyThinkResponse(preview, activeUid, {
+                  skipAudio: true,
+                });
+              }
+            },
+          },
+        );
 
-        const data = (await res.json()) as ThinkApiResponse;
-        if (!res.ok) {
-          throw new Error(data.error || 'Erro ao processar fala com Jhon.');
-        }
-
-        const transcript = (data.transcript ?? '').trim();
-        if (!transcript) {
+        const finalTranscript = (
+          doneResult.transcript ?? liveTranscriptRef.current
+        ).trim();
+        if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
           setIsThinking(false);
+          setStreamingReply('');
+          setLiveTranscript('');
+          liveTranscriptRef.current = '';
           return;
         }
 
-        void consumeSearchQuota();
+        commitUserTranscript(finalTranscript || 'Comando de voz');
+        setLiveTranscript('');
+        liveTranscriptRef.current = '';
 
-        const activeUid = isAuthorizedUser(userRef.current)
-          ? userRef.current.uid
-          : null;
-        const userMsg: ConversationMessage = {
-          id: generateSafeId('u'),
-          role: 'user',
-          text: transcript,
-          hasArtifact: false,
-          createdAtMs: Date.now(),
-        };
-        setMessages((prev) => [...prev, userMsg]);
-        if (activeUid) {
-          void saveConversationTurnToDb(activeUid, userMsg).catch((e) =>
-            console.error(e),
-          );
-        }
-
-        await applyThinkResponse(data, activeUid);
+        await applyThinkResponse(doneResult, activeUid, {
+          skipVisualApply: appliedPreview,
+        });
       } catch (err) {
         setIsThinking(false);
+        setStreamingReply('');
+        setLiveTranscript('');
+        liveTranscriptRef.current = '';
         console.error('Erro no processamento de voz:', err);
       }
     },
-    [applyThinkResponse, consumeSearchQuota],
+    [
+      applyThinkResponse,
+      consumeSearchQuota,
+      fetchThinkStream,
+      handleSpeculativeCancel,
+    ],
   );
 
   // Derive Jhon visual activity state
@@ -926,10 +1307,13 @@ export default function App() {
   } = useRobotVoice({
     activityState,
     onSpeechCaptured: handleSpeechCaptured,
+    onSpeechProgress: handleSpeechProgress,
+    onSpeculativeStart: handleSpeculativeStart,
+    onSpeculativeCancel: handleSpeculativeCancel,
   });
 
   const [sideMicNotice, setSideMicNotice] = useState<string | null>(
-    'Só fala ativado • Libera mic ao sair ou após 25s',
+    'Só fala ativado • Processamento em tempo real',
   );
   const sideMicNoticeTimerRef = useRef<number | null>(null);
 
@@ -1242,6 +1626,33 @@ export default function App() {
             <Shield className="w-4 h-4 text-sky-300" aria-hidden="true" />
             <span>{platformConfig.adminOwnerName}</span>
           </button>
+
+          {/* Live Real-Time Speech & Streaming Response HUD */}
+          {(liveTranscript || streamingReply) &&
+          (isHearingSpeech || isThinking) ? (
+            <div
+              role="status"
+              aria-live="polite"
+              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2.5 rounded-2xl bg-[#070d1c]/88 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.24)] text-left pointer-events-none"
+            >
+              {liveTranscript ? (
+                <p className="text-[11px] text-emerald-200 leading-snug line-clamp-2">
+                  <span className="font-semibold text-emerald-300">
+                    Tempo real:{' '}
+                  </span>
+                  {liveTranscript}
+                </p>
+              ) : null}
+              {streamingReply ? (
+                <p className="text-xs text-sky-100 mt-1 leading-snug line-clamp-3">
+                  <span className="font-semibold text-sky-300">
+                    {platformConfig.robotName}:{' '}
+                  </span>
+                  {streamingReply}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           {/* Side Voice & Conflict-Free Auto-Standby Controls Beside Robot */}
           <div className="absolute right-4 sm:right-7 top-1/2 -translate-y-1/2 z-20 flex flex-col items-end gap-2.5">
