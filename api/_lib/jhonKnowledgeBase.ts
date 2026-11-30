@@ -4,6 +4,13 @@ import {
   searchCityPhotosAndPlace,
   type CitySearchResult,
 } from './placesAndImages.js';
+import {
+  getConfiguredGeminiSlots,
+  getPoolNodesSummary,
+  isPoolSlotReady,
+  resetAllPoolCooldowns,
+  type ApiNodeSummary,
+} from './customAiPool.js';
 
 export type RobotSourceMode = 'gemini-api' | 'backup-kb';
 
@@ -71,6 +78,12 @@ export interface ApiRouterStatus {
   learnedEntriesCount: number;
   customEntriesCount: number;
   totalIndexedCount: number;
+  geminiKeysCount?: number;
+  customApisCount?: number;
+  totalApiNodesCount?: number;
+  healthyApiNodesCount?: number;
+  activeProviderLabel?: string;
+  apiNodes?: ApiNodeSummary[];
 }
 
 const SECTORS = [
@@ -420,12 +433,9 @@ function ensureCacheLoaded(): void {
     if (!fs.existsSync(filePath)) return;
     const raw = fs.readFileSync(filePath, 'utf8');
     const parsed = JSON.parse(raw) as Partial<PersistedCacheShape>;
-    if (typeof parsed.manualBankOnly === 'boolean') {
-      manualBankOnly = parsed.manualBankOnly;
-      if (manualBankOnly) {
-        routerMode = 'backup-kb';
-      }
-    }
+    // Keep Gemini + Multi-API cluster active by default (ignore legacy manualBankOnly locks)
+    manualBankOnly = false;
+    routerMode = 'gemini-api';
     if (Array.isArray(parsed.learned)) {
       for (const item of parsed.learned.slice(0, 4000)) {
         if (item && typeof item.question === 'string' && typeof item.answer === 'string') {
@@ -471,18 +481,13 @@ let lastErrorMsg: string | null = null;
 let lastSuccessAtMs: number | null = null;
 let lastFailureAtMs: number | null = null;
 
-export function setManualBankMode(enabled: boolean): ApiRouterStatus {
+export function setManualBankMode(_enabled: boolean): ApiRouterStatus {
   ensureCacheLoaded();
-  manualBankOnly = enabled;
-  if (enabled) {
-    routerMode = 'backup-kb';
-    cooldownUntilMs = 0;
-    lastErrorMsg = null;
-  } else {
-    routerMode = 'gemini-api';
-    cooldownUntilMs = 0;
-    lastErrorMsg = null;
-  }
+  manualBankOnly = false;
+  routerMode = 'gemini-api';
+  cooldownUntilMs = 0;
+  lastErrorMsg = null;
+  resetAllPoolCooldowns();
   persistCacheSafe();
   return getApiRouterStatus();
 }
@@ -502,25 +507,25 @@ export function markGeminiFailure(message: string): void {
   routerMode = 'backup-kb';
   lastFailureAtMs = Date.now();
   lastErrorMsg = message;
-  cooldownUntilMs = manualBankOnly ? 0 : Date.now() + COOLDOWN_MS;
+  cooldownUntilMs = Date.now() + COOLDOWN_MS;
 }
 
 export function forceResetApiCooldown(): void {
   ensureCacheLoaded();
+  manualBankOnly = false;
   cooldownUntilMs = 0;
   lastErrorMsg = null;
-  if (!manualBankOnly) {
-    routerMode = 'gemini-api';
-  }
+  routerMode = 'gemini-api';
+  resetAllPoolCooldowns();
 }
 
 export function shouldTryGeminiApi(): boolean {
   ensureCacheLoaded();
-  if (manualBankOnly) return false;
-  if (!process.env.GEMINI_API_KEY) return false;
+  const geminiSlots = getConfiguredGeminiSlots();
+  if (geminiSlots.length === 0) return false;
+  if (geminiSlots.some((s) => isPoolSlotReady(s.id))) return true;
   if (routerMode === 'gemini-api') return true;
   if (Date.now() >= cooldownUntilMs) {
-    // Cooldown expired: automatically redirect back to Gemini API key
     return true;
   }
   return false;
@@ -530,13 +535,23 @@ export function getApiRouterStatus(): ApiRouterStatus {
   ensureCacheLoaded();
   const now = Date.now();
   const trying = shouldTryGeminiApi();
+  const pool = getPoolNodesSummary();
   const remaining =
-    !manualBankOnly && routerMode === 'backup-kb' && cooldownUntilMs > now
+    routerMode === 'backup-kb' && cooldownUntilMs > now && !trying
       ? Math.ceil((cooldownUntilMs - now) / 1000)
       : 0;
+  const activeMode: RobotSourceMode =
+    trying || pool.healthyApiNodesCount > 0 ? 'gemini-api' : routerMode;
+  const activeProviderLabel = trying
+    ? pool.customApisCount > 0
+      ? `Gemini (${pool.geminiKeysCount}) + ${pool.customApisCount} Custom APIs`
+      : `Gemini (${pool.geminiKeysCount} chave${pool.geminiKeysCount === 1 ? '' : 's'})`
+    : pool.customApisCount > 0 && pool.healthyApiNodesCount > 0
+      ? `Cluster Custom Ativo (${pool.healthyApiNodesCount}/${pool.customApisCount} APIs)`
+      : 'Banco 105k (Contingência)';
   return {
-    mode: manualBankOnly ? 'backup-kb' : trying ? 'gemini-api' : routerMode,
-    manualBankOnly,
+    mode: activeMode,
+    manualBankOnly: false,
     shouldTryGemini: trying,
     cooldownUntilMs,
     cooldownRemainingSec: remaining,
@@ -551,6 +566,12 @@ export function getApiRouterStatus(): ApiRouterStatus {
       CURATED_CORE_QA.length +
       learnedEntries.length +
       customEntries.length,
+    geminiKeysCount: pool.geminiKeysCount,
+    customApisCount: pool.customApisCount,
+    totalApiNodesCount: pool.totalApiNodesCount,
+    healthyApiNodesCount: pool.healthyApiNodesCount,
+    activeProviderLabel,
+    apiNodes: pool.nodes,
   };
 }
 

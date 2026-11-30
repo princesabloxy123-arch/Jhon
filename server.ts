@@ -34,7 +34,6 @@ import {
   build100kBackupNdjsonBuffer,
   getApiRouterStatus,
   listRecentCacheEntries,
-  setManualBankMode,
 } from './api/_lib/jhonKnowledgeBase.js';
 import { probeGeminiConnection } from './api/robot/kb.js';
 
@@ -301,41 +300,12 @@ async function startServer() {
         category?: unknown;
       };
 
-      if (body.action === 'probe') {
+      if (body.action === 'probe' || body.action === 'set_engine') {
         const probe = await probeGeminiConnection();
         return res.json({
           ...probe,
           status: getApiRouterStatus(),
         });
-      }
-
-      if (body.action === 'set_engine') {
-        const authHeader = req.headers.authorization || '';
-        const token = authHeader.startsWith('Bearer ')
-          ? authHeader.slice('Bearer '.length).trim()
-          : '';
-        if (!token || !verifyScopeToken(token, 'admin')) {
-          return res
-            .status(401)
-            .json({ error: 'Acesso restrito ao administrador autenticado.' });
-        }
-        if (body.engine === 'backup-kb') {
-          const status = setManualBankMode(true);
-          return res.json({
-            ok: true,
-            message:
-              'Robô conectado ao nosso Banco de Dados para pesquisas de texto e microfone.',
-            status,
-          });
-        }
-        if (body.engine === 'gemini-api') {
-          const probe = await probeGeminiConnection();
-          return res.json({
-            ...probe,
-            status: getApiRouterStatus(),
-          });
-        }
-        return res.status(400).json({ error: 'Modo de conexão inválido.' });
       }
 
       if (body.action === 'add') {

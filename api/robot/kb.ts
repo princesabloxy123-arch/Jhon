@@ -1,13 +1,20 @@
 import { verifyScopeToken } from '../_lib/accessControl.js';
 import { formatGeminiErrorMessage, getGeminiClient } from '../_lib/geminiRobot.js';
 import {
+  getConfiguredCustomAiSlots,
+  getConfiguredGeminiSlots,
+  invokeCustomAiSlot,
+  markPoolSlotCooldown,
+  markPoolSlotSuccess,
+} from '../_lib/customAiPool.js';
+import {
   addCustomKbEntry,
   build100kBackupNdjsonBuffer,
+  forceResetApiCooldown,
   getApiRouterStatus,
   listRecentCacheEntries,
   markGeminiFailure,
   markGeminiSuccess,
-  setManualBankMode,
 } from '../_lib/jhonKnowledgeBase.js';
 
 interface ReqLike {
@@ -36,31 +43,73 @@ export async function probeGeminiConnection(): Promise<{
   ok: boolean;
   message: string;
 }> {
-  try {
-    const ai = getGeminiClient();
-    const res = await ai.models.generateContent({
-      model: 'gemini-3.1-flash-lite',
-      contents: 'Responda apenas: OK',
-    });
-    if ((res.text ?? '').trim()) {
-      setManualBankMode(false);
-      markGeminiSuccess();
-      return {
-        ok: true,
-        message:
-          'Gemini ativado! Pesquisas de texto e microfone reconectadas ao Gemini.',
-      };
+  forceResetApiCooldown();
+  const geminiSlots = getConfiguredGeminiSlots();
+  const customSlots = getConfiguredCustomAiSlots();
+
+  let geminiOnlineCount = 0;
+  let lastErrorMsg = '';
+
+  for (const slot of geminiSlots.slice(0, 6)) {
+    const started = Date.now();
+    try {
+      const ai = getGeminiClient(slot.apiKey);
+      const res = await ai.models.generateContent({
+        model: 'gemini-3.1-flash-lite',
+        contents: 'Responda apenas: OK',
+      });
+      if ((res.text ?? '').trim()) {
+        markPoolSlotSuccess(slot.id, Date.now() - started);
+        geminiOnlineCount += 1;
+      }
+    } catch (err) {
+      const info = formatGeminiErrorMessage(err);
+      lastErrorMsg = info.message;
+      markPoolSlotCooldown(slot.id, info.message, 120_000);
     }
-    throw new Error('Sem resposta do Gemini no momento.');
-  } catch (err) {
-    const info = formatGeminiErrorMessage(err);
-    markGeminiFailure(info.message);
+  }
+
+  let customOnlineCount = 0;
+  if (customSlots.length > 0) {
+    const probeResults = await Promise.allSettled(
+      customSlots.slice(0, 6).map((slot) =>
+        invokeCustomAiSlot(slot, {
+          prompt: 'Responda apenas: OK',
+          speak: false,
+          timeoutMs: 6500,
+        }),
+      ),
+    );
+    customOnlineCount = probeResults.filter(
+      (r) => r.status === 'fulfilled',
+    ).length;
+  }
+
+  if (geminiOnlineCount > 0) {
+    markGeminiSuccess();
     return {
-      ok: false,
+      ok: true,
       message:
-        'Gemini ainda não respondeu no momento. O robô continua operando normalmente no nosso Banco de Dados.',
+        customOnlineCount > 0
+          ? `Conectado ao Gemini (${geminiOnlineCount} chave${geminiOnlineCount > 1 ? 's' : ''}) + ${customOnlineCount} API(s) Customizada(s) operando em conjunto!`
+          : `Gemini conectado e ativo (${geminiOnlineCount} chave${geminiOnlineCount > 1 ? 's' : ''})!`,
     };
   }
+
+  if (customOnlineCount > 0) {
+    markGeminiFailure(lastErrorMsg || 'Gemini em pausa temporária.');
+    return {
+      ok: true,
+      message: `Cluster Custom Ativo! ${customOnlineCount} API(s) customizada(s) responderam online em failover automático.`,
+    };
+  }
+
+  markGeminiFailure(lastErrorMsg || 'Nenhuma API respondeu no teste.');
+  return {
+    ok: false,
+    message:
+      'Nenhuma API externa respondeu neste teste. Adicione GEMINI_API_KEY ou CUSTOM_AI_API_KEY/URL na Vercel e tente novamente.',
+  };
 }
 
 export default async function handler(req: ReqLike, res: ResLike) {
@@ -97,38 +146,12 @@ export default async function handler(req: ReqLike, res: ResLike) {
       category?: unknown;
     };
 
-    if (body.action === 'probe') {
+    if (body.action === 'probe' || body.action === 'set_engine') {
       const probe = await probeGeminiConnection();
       return res.status(200).json({
         ...probe,
         status: getApiRouterStatus(),
       });
-    }
-
-    if (body.action === 'set_engine') {
-      const token = extractBearerToken(req);
-      if (!token || !verifyScopeToken(token, 'admin')) {
-        return res
-          .status(401)
-          .json({ error: 'Acesso restrito ao administrador autenticado.' });
-      }
-      if (body.engine === 'backup-kb') {
-        const status = setManualBankMode(true);
-        return res.status(200).json({
-          ok: true,
-          message:
-            'Robô conectado ao nosso Banco de Dados para pesquisas de texto e microfone.',
-          status,
-        });
-      }
-      if (body.engine === 'gemini-api') {
-        const probe = await probeGeminiConnection();
-        return res.status(200).json({
-          ...probe,
-          status: getApiRouterStatus(),
-        });
-      }
-      return res.status(400).json({ error: 'Modo de conexão inválido.' });
     }
 
     if (body.action === 'add') {

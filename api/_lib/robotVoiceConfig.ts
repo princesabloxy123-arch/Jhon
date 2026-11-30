@@ -3,6 +3,12 @@ import {
   formatGeminiErrorMessage,
   getGeminiClient,
 } from './geminiRobot.js';
+import {
+  getConfiguredGeminiSlots,
+  isPoolSlotReady,
+  markPoolSlotCooldown,
+  runCustomAiPoolFailover,
+} from './customAiPool.js';
 
 export interface VoiceConfigCurrentState {
   robotName: string;
@@ -47,8 +53,6 @@ export async function interpretRobotVoiceConfig(params: {
   commandText?: string;
   currentConfig: VoiceConfigCurrentState;
 }): Promise<VoiceConfigResult> {
-  const ai = getGeminiClient();
-
   const systemInstruction = `Você é o configurador administrativo do robô holográfico "${params.currentConfig.robotName}".
 O administrador vai falar (ou digitar) comandos para atualizar o banco de dados do robô no Firebase em tempo real.
 
@@ -108,69 +112,100 @@ Regras obrigatórias:
       ];
 
   const routers = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
+  const geminiSlots = getConfiguredGeminiSlots();
+  const orderedSlots = [
+    ...geminiSlots.filter((s) => isPoolSlotReady(s.id)),
+    ...geminiSlots.filter((s) => !isPoolSlotReady(s.id)),
+  ];
+
   let rawText = '{}';
   let lastError: unknown = null;
   let succeeded = false;
 
-  for (const model of routers) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: contentsPayload,
-        config: {
-          systemInstruction,
-          thinkingConfig: {
-            thinkingLevel:
-              model === 'gemini-3.1-flash-lite'
-                ? ThinkingLevel.MINIMAL
-                : ThinkingLevel.LOW,
-          },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: {
-              transcript: {
-                type: Type.STRING,
-                description:
-                  'Transcrição exata do áudio ou comando do administrador em pt-BR.',
-              },
-              summary: {
-                type: Type.STRING,
-                description:
-                  'Resumo curto em pt-BR das alterações aplicadas no banco de dados do robô.',
-              },
-              robotName: { type: Type.STRING },
-              palette: {
-                type: Type.STRING,
-                enum: ['cyan', 'violet', 'amber', 'emerald'],
-              },
-              expression: {
-                type: Type.STRING,
-                enum: ['contemplation', 'analysis', 'pulse'],
-              },
-              universeSpeed: { type: Type.NUMBER },
-              holoDensity: { type: Type.NUMBER },
-              autoOrbit: { type: Type.BOOLEAN },
-              maxFreeSearches: { type: Type.INTEGER },
-              adminWhatsapp: { type: Type.STRING },
-              adminOwnerName: { type: Type.STRING },
-              pixKey: { type: Type.STRING },
-              pixBank: { type: Type.STRING },
-              personalityUpdateMode: {
-                type: Type.STRING,
-                enum: ['append', 'replace', 'clear', 'none'],
-              },
-              personalityInstruction: { type: Type.STRING },
+  for (const slot of orderedSlots) {
+    const ai = getGeminiClient(slot.apiKey);
+    for (const model of routers) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: contentsPayload,
+          config: {
+            systemInstruction,
+            thinkingConfig: {
+              thinkingLevel:
+                model === 'gemini-3.1-flash-lite'
+                  ? ThinkingLevel.MINIMAL
+                  : ThinkingLevel.LOW,
             },
-            required: ['transcript', 'summary', 'personalityUpdateMode'],
+            responseMimeType: 'application/json',
+            responseSchema: {
+              type: Type.OBJECT,
+              properties: {
+                transcript: {
+                  type: Type.STRING,
+                  description:
+                    'Transcrição exata do áudio ou comando do administrador em pt-BR.',
+                },
+                summary: {
+                  type: Type.STRING,
+                  description:
+                    'Resumo curto em pt-BR das alterações aplicadas no banco de dados do robô.',
+                },
+                robotName: { type: Type.STRING },
+                palette: {
+                  type: Type.STRING,
+                  enum: ['cyan', 'violet', 'amber', 'emerald'],
+                },
+                expression: {
+                  type: Type.STRING,
+                  enum: ['contemplation', 'analysis', 'pulse'],
+                },
+                universeSpeed: { type: Type.NUMBER },
+                holoDensity: { type: Type.NUMBER },
+                autoOrbit: { type: Type.BOOLEAN },
+                maxFreeSearches: { type: Type.INTEGER },
+                adminWhatsapp: { type: Type.STRING },
+                adminOwnerName: { type: Type.STRING },
+                pixKey: { type: Type.STRING },
+                pixBank: { type: Type.STRING },
+                personalityUpdateMode: {
+                  type: Type.STRING,
+                  enum: ['append', 'replace', 'clear', 'none'],
+                },
+                personalityInstruction: { type: Type.STRING },
+              },
+              required: ['transcript', 'summary', 'personalityUpdateMode'],
+            },
           },
-        },
-      });
-      rawText = response.text?.trim() || '{}';
-      succeeded = true;
-      break;
-    } catch (err) {
-      lastError = err;
+        });
+        rawText = response.text?.trim() || '{}';
+        succeeded = true;
+        break;
+      } catch (err) {
+        lastError = err;
+        const info = formatGeminiErrorMessage(err);
+        if (info.isQuota || info.isAuth) {
+          markPoolSlotCooldown(slot.id, info.message, 180_000);
+          break;
+        }
+      }
+    }
+    if (succeeded) break;
+  }
+
+  if (!succeeded) {
+    const customVoice = await runCustomAiPoolFailover({
+      prompt: `Responda SOMENTE em JSON válido com {"transcript":"...","summary":"...","personalityUpdateMode":"append|replace|clear|none","personalityInstruction":"..."} para este comando administrativo: ${params.commandText || 'Comando de voz'}`,
+      systemInstruction,
+      audioBase64: params.audioBase64,
+      mimeType: safeMime,
+    });
+    if (customVoice) {
+      const jsonMatch = customVoice.text.match(/\{[\s\S]*\}/);
+      if (jsonMatch) {
+        rawText = jsonMatch[0];
+        succeeded = true;
+      }
     }
   }
 

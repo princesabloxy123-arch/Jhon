@@ -43,17 +43,19 @@ export function verifyServerPasscode(
   const clean = passcode.trim();
   if (!clean || clean.length > 128) return false;
 
+  const envAdmin =
+    process.env.ADMIN_ACCESS_PASSCODE?.trim() ||
+    process.env.JHON_ADMIN_PASSCODE?.trim();
+
   if (scope === 'admin') {
-    const envSecret = process.env.JHON_ADMIN_PASSCODE?.trim();
-    if (envSecret) {
-      return safeEqualStrings(clean, envSecret);
+    if (envAdmin) {
+      return safeEqualStrings(clean, envAdmin);
     }
     return verifyScryptDigest(clean, FALLBACK_ADMIN_SALT, FALLBACK_ADMIN_HASH);
   }
 
   // Bank lock can also be unlocked by the admin passcode or the bank passcode
   const envBank = process.env.JHON_BANK_PASSCODE?.trim();
-  const envAdmin = process.env.JHON_ADMIN_PASSCODE?.trim();
   if (envBank && safeEqualStrings(clean, envBank)) return true;
   if (envAdmin && safeEqualStrings(clean, envAdmin)) return true;
 

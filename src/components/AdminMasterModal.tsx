@@ -52,7 +52,6 @@ import type {
   PlatformConfig,
   PlatformUser,
   PublishedSite,
-  RobotSourceMode,
 } from '../types/hologram';
 
 interface AdminMasterModalProps {
@@ -68,10 +67,7 @@ interface AdminMasterModalProps {
   onEditSiteInAdmin: (site: PublishedSite) => void;
   onDeleteSite: (siteId: string) => Promise<void>;
   apiRouterStatus: ApiRouterStatus | null;
-  preferredEngine: RobotSourceMode | null;
-  onSwitchRobotEngine: (
-    engine: RobotSourceMode,
-  ) => Promise<{ ok: boolean; message: string }>;
+  onProbeApiPool: () => Promise<{ ok: boolean; message: string }>;
   onRefreshApiStatus: () => Promise<void>;
 }
 
@@ -184,8 +180,7 @@ export function AdminMasterModal({
   onEditSiteInAdmin,
   onDeleteSite,
   apiRouterStatus,
-  preferredEngine,
-  onSwitchRobotEngine,
+  onProbeApiPool,
   onRefreshApiStatus,
 }: AdminMasterModalProps) {
   const [passInput, setPassInput] = useState('');
@@ -1309,168 +1304,130 @@ export function AdminMasterModal({
                 )}
               </div>
 
-              {/* Conexão do Robô: Banco de Dados (Voz & Pesquisas) ⇄ Ativar/Reconectar Gemini */}
+              {/* Cluster Multi-API (Gemini + APIs Customizadas • Até 30 Nós & Links 1–10) */}
               <div className="rounded-xl border border-sky-400/35 bg-[#091224] p-4 space-y-3.5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="space-y-1 max-w-2xl">
                     <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                      <Database className="w-4 h-4 text-sky-300" />
+                      <Sparkles className="w-4 h-4 text-sky-300" />
                       <span>
-                        Conexão do Robô {cfgDraft.robotName} • Banco Local (Voz e Texto) & Gemini
+                        Cluster Multi-API {cfgDraft.robotName} (Gemini + APIs Customizadas • Até 30 Nós & Links 1–10)
                       </span>
                     </h3>
                     <p className="text-xs text-slate-300 leading-relaxed">
-                      Escolha onde o {cfgDraft.robotName} deve processar as pesquisas de texto e microfone: conecte direto ao nosso Banco de Dados com{' '}
-                      {(apiRouterStatus?.totalIndexedCount ?? 105610).toLocaleString('pt-BR')}{' '}
-                      perguntas ou ative/reconecte no Gemini sempre que desejar.
+                      O áudio e as pesquisas ficam conectados direto ao Gemini com acionamento em paralelo e failover automático entre até 30 chaves/APIs customizadas e URLs 1 a 10 configuradas na Vercel.
                     </p>
                   </div>
 
-                  <a
-                    href="/api/robot/kb?action=backup100k"
-                    download
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 border border-white/15 text-slate-100 text-xs font-semibold"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    <span>Baixar Backup 100k (.NDJSON)</span>
-                  </a>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={probingApi}
+                      onClick={async () => {
+                        setProbingApi(true);
+                        setProbeNotice(null);
+                        try {
+                          const r = await onProbeApiPool();
+                          setProbeNotice(r.message);
+                        } finally {
+                          setProbingApi(false);
+                        }
+                      }}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-100 text-xs font-semibold transition-all disabled:opacity-60"
+                    >
+                      <RefreshCw
+                        className={`w-3.5 h-3.5 text-sky-300 ${
+                          probingApi ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>
+                        {probingApi
+                          ? 'Testando Pool...'
+                          : 'Testar & Reconectar Pool (Gemini + Custom APIs)'}
+                      </span>
+                    </button>
+
+                    <a
+                      href="/api/robot/kb?action=backup100k"
+                      download
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/16 border border-white/15 text-slate-100 text-xs font-semibold"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Baixar Backup 100k (.NDJSON)</span>
+                    </a>
+                  </div>
                 </div>
-
-                {/* Engine Switch Buttons: Banco de Dados vs Reconectar Gemini */}
-                {(() => {
-                  const bankActive =
-                    preferredEngine === 'backup-kb' ||
-                    apiRouterStatus?.mode === 'backup-kb' ||
-                    Boolean(apiRouterStatus?.manualBankOnly);
-                  return (
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        disabled={probingApi}
-                        onClick={async () => {
-                          setProbingApi(true);
-                          setProbeNotice(null);
-                          try {
-                            const r = await onSwitchRobotEngine('backup-kb');
-                            setProbeNotice(r.message);
-                          } finally {
-                            setProbingApi(false);
-                          }
-                        }}
-                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
-                          bankActive
-                            ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.2)]'
-                            : 'bg-[#050811] border-white/15 text-slate-300 hover:border-emerald-400/40'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-semibold flex items-center gap-1.5">
-                            <Database className="w-3.5 h-3.5 text-emerald-300" />
-                            <span>Usar Nosso Banco de Dados (Voz & Pesquisas)</span>
-                          </div>
-                          <p className="text-[11px] text-slate-400">
-                            Microfone e pesquisas respondem direto pelo banco local
-                          </p>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                            bankActive
-                              ? 'bg-emerald-400 text-slate-950'
-                              : 'bg-white/10 text-slate-400'
-                          }`}
-                        >
-                          {bankActive ? 'CONECTADO' : 'ATIVAR'}
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={probingApi}
-                        onClick={async () => {
-                          setProbingApi(true);
-                          setProbeNotice(null);
-                          try {
-                            const r = await onSwitchRobotEngine('gemini-api');
-                            setProbeNotice(r.message);
-                          } finally {
-                            setProbingApi(false);
-                          }
-                        }}
-                        className={`flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border text-left transition-all ${
-                          !bankActive
-                            ? 'bg-sky-500/20 border-sky-400/60 text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.2)]'
-                            : 'bg-[#050811] border-white/15 text-slate-300 hover:border-sky-400/45'
-                        }`}
-                      >
-                        <div className="space-y-0.5">
-                          <div className="text-xs font-semibold flex items-center gap-1.5">
-                            <RefreshCw
-                              className={`w-3.5 h-3.5 text-sky-300 ${
-                                probingApi ? 'animate-spin' : ''
-                              }`}
-                            />
-                            <span>
-                              {probingApi
-                                ? 'Testando conexão Gemini...'
-                                : 'Ativar / Reconectar no Gemini'}
-                            </span>
-                          </div>
-                          <p className="text-[11px] text-slate-400">
-                            Redireciona pesquisas e microfone para o Gemini quando renovado
-                          </p>
-                        </div>
-                        <span
-                          className={`px-2 py-0.5 rounded text-[10px] font-bold shrink-0 ${
-                            !bankActive
-                              ? 'bg-sky-400 text-slate-950'
-                              : 'bg-white/10 text-sky-200'
-                          }`}
-                        >
-                          {!bankActive ? 'CONECTADO' : 'RECONECTAR'}
-                        </span>
-                      </button>
-                    </div>
-                  );
-                })()}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
                   <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
                     <span className="text-[11px] text-slate-400">Conexão Atual</span>
-                    <p
-                      className={`font-semibold mt-0.5 ${
-                        preferredEngine === 'backup-kb' ||
-                        apiRouterStatus?.mode === 'backup-kb' ||
-                        apiRouterStatus?.manualBankOnly
-                          ? 'text-emerald-300'
-                          : 'text-sky-300'
-                      }`}
-                    >
-                      {preferredEngine === 'backup-kb' ||
-                      apiRouterStatus?.mode === 'backup-kb' ||
-                      apiRouterStatus?.manualBankOnly
-                        ? 'Banco de Dados Ativo'
-                        : 'Gemini Conectado'}
+                    <p className="font-semibold text-sky-300 mt-0.5 truncate">
+                      {apiRouterStatus?.activeProviderLabel || 'Gemini Conectado'}
                     </p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
-                    <span className="text-[11px] text-slate-400">Base Indexada</span>
+                    <span className="text-[11px] text-slate-400">Chaves Gemini</span>
                     <p className="font-bold text-white mt-0.5">
-                      {(apiRouterStatus?.totalIndexedCount ?? 105610).toLocaleString('pt-BR')} Q&As
+                      {apiRouterStatus?.geminiKeysCount ?? 0} configurada(s)
                     </p>
                   </div>
                   <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
-                    <span className="text-[11px] text-slate-400">Cache Copiado</span>
+                    <span className="text-[11px] text-slate-400">APIs Customizadas</span>
+                    <p className="font-bold text-emerald-300 mt-0.5">
+                      {apiRouterStatus?.customApisCount ?? 0} nó(s) ativo(s)
+                    </p>
+                  </div>
+                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
+                    <span className="text-[11px] text-slate-400">Nós Online</span>
                     <p className="font-bold text-sky-200 mt-0.5">
-                      {apiRouterStatus?.learnedEntriesCount ?? 0} pesquisas
-                    </p>
-                  </div>
-                  <div className="rounded-lg border border-white/10 bg-[#050811] p-2.5">
-                    <span className="text-[11px] text-slate-400">Regras Admin BD</span>
-                    <p className="font-bold text-emerald-200 mt-0.5">
-                      {apiRouterStatus?.customEntriesCount ?? 0} entradas
+                      {apiRouterStatus?.healthyApiNodesCount ?? 0} / {apiRouterStatus?.totalApiNodesCount ?? 0} prontos
                     </p>
                   </div>
                 </div>
+
+                {apiRouterStatus?.apiNodes && apiRouterStatus.apiNodes.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-[#050811] p-2.5 max-h-48 overflow-y-auto space-y-1.5">
+                    {apiRouterStatus.apiNodes.map((node) => (
+                      <div
+                        key={node.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-white/5 bg-[#091224]/70 px-2.5 py-1.5 text-[11px]"
+                      >
+                        <div className="min-w-0 flex items-center gap-2">
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold uppercase shrink-0 ${
+                              node.kind === 'gemini'
+                                ? 'bg-sky-500/20 text-sky-200 border border-sky-400/30'
+                                : 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                            }`}
+                          >
+                            {node.kind === 'gemini' ? 'Gemini' : 'Custom'}
+                          </span>
+                          <span className="font-semibold text-white truncate">
+                            {node.label}
+                          </span>
+                          <span className="text-slate-400 truncate">
+                            {node.model} · {node.host}
+                          </span>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded text-[10px] font-semibold shrink-0 ${
+                            node.status === 'ready'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-400/30'
+                              : 'bg-amber-500/20 text-amber-300 border border-amber-400/30'
+                          }`}
+                        >
+                          {node.status === 'ready'
+                            ? 'Pronta'
+                            : `Em espera (${node.cooldownRemainingSec}s)`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <p className="text-[11px] text-slate-400 leading-relaxed bg-[#050811] border border-white/10 rounded-lg px-3 py-2">
+                  Variáveis Vercel suportadas: <strong className="text-slate-200">GEMINI_API_KEY</strong>, <strong className="text-slate-200">GEMINI_API_KEY_1..30</strong>, <strong className="text-slate-200">CUSTOM_AI_API_KEY</strong>, <strong className="text-slate-200">CUSTOM_AI_MODEL</strong>, <strong className="text-slate-200">CUSTOM_AI_API_URL</strong>, <strong className="text-slate-200">CUSTOM_AI_API_URL_1..10</strong>, <strong className="text-slate-200">CUSTOM_AI_API_KEY_1..30</strong> e <strong className="text-slate-200">ADMIN_ACCESS_PASSCODE</strong>.
+                </p>
 
                 {probeNotice && (
                   <p className="text-xs text-sky-200 bg-sky-500/10 border border-sky-400/25 rounded-lg px-3 py-2">

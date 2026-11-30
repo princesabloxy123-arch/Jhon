@@ -19,6 +19,16 @@ import {
   type ApiRouterStatus,
   type RobotSourceMode,
 } from './jhonKnowledgeBase.js';
+import {
+  getConfiguredCustomAiSlots,
+  getConfiguredGeminiSlots,
+  isPoolSlotReady,
+  markPoolSlotCooldown,
+  markPoolSlotSuccess,
+  runCustomAiPoolFailover,
+  runParallelCustomSidekick,
+  type CustomAiCallResult,
+} from './customAiPool.js';
 
 export interface HistoryTurn {
   role: 'user' | 'robot';
@@ -85,8 +95,10 @@ export interface MediaAnalysisResult {
   };
 }
 
-export function getGeminiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
+export function getGeminiClient(apiKeyOverride?: string): GoogleGenAI {
+  const slots = getConfiguredGeminiSlots();
+  const readySlot = slots.find((s) => isPoolSlotReady(s.id)) ?? slots[0];
+  const apiKey = apiKeyOverride?.trim() || readySlot?.apiKey || process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) {
     throw new Error('GEMINI_API_KEY não configurada no ambiente do servidor.');
   }
@@ -296,7 +308,6 @@ export async function transcribeAudioBuffer(
     ? mimeType.split(';')[0]
     : 'audio/webm';
 
-  const ai = getGeminiClient();
   const prompt =
     'Ouça o áudio do início ao fim com máxima atenção e transcreva TODAS as palavras faladas na íntegra em PORTUGUÊS DO BRASIL (pt-BR), preservando frases inteiras, pausas naturais, nomes e detalhes até o último segundo. Nunca traduza para inglês, nunca resuma e nunca corte o final da fala. Se houver apenas silêncio ou ruído sem fala clara, responda exatamente: [SILENCIO]';
 
@@ -310,29 +321,52 @@ export async function transcribeAudioBuffer(
     { text: prompt },
   ];
 
+  const geminiSlots = getConfiguredGeminiSlots();
+  const orderedSlots = [
+    ...geminiSlots.filter((s) => isPoolSlotReady(s.id)),
+    ...geminiSlots.filter((s) => !isPoolSlotReady(s.id)),
+  ];
+
   let lastError: unknown = null;
-  for (const model of TRANSCRIBE_ROUTERS) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: { parts },
-        ...(model === 'gemini-3.1-flash-lite'
-          ? {
-              config: {
-                thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-              },
-            }
-          : {}),
-      });
-      const raw = (response.text ?? '').trim();
-      return raw === '[SILENCIO]' || raw.includes('[SILENCIO]') ? '' : raw;
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `Transcribe router ${model} fallback:`,
-        err instanceof Error ? err.message : err,
-      );
+  for (const slot of orderedSlots) {
+    const ai = getGeminiClient(slot.apiKey);
+    for (const model of TRANSCRIBE_ROUTERS) {
+      const started = Date.now();
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: { parts },
+          ...(model === 'gemini-3.1-flash-lite'
+            ? {
+                config: {
+                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
+                },
+              }
+            : {}),
+        });
+        markPoolSlotSuccess(slot.id, Date.now() - started);
+        const raw = (response.text ?? '').trim();
+        return raw === '[SILENCIO]' || raw.includes('[SILENCIO]') ? '' : raw;
+      } catch (err) {
+        lastError = err;
+        const info = formatGeminiErrorMessage(err);
+        if (info.isQuota || info.isAuth) {
+          markPoolSlotCooldown(slot.id, info.message, info.isQuota ? 180_000 : 120_000);
+          break;
+        }
+      }
     }
+  }
+
+  // Failover audio transcription to configured Custom AI pool
+  const customAudio = await runCustomAiPoolFailover({
+    prompt: 'Transcreva fielmente em português do Brasil o áudio enviado.',
+    audioBase64,
+    mimeType: safeMime,
+    speak: false,
+  });
+  if (customAudio) {
+    return (customAudio.transcript || customAudio.text || '').trim();
   }
 
   throw new Error(formatGeminiErrorMessage(lastError).message);
@@ -584,38 +618,6 @@ export async function runRobotMindStream(
     return result;
   };
 
-  if (!effectiveMessage && !params.audioBase64) {
-    throw new Error('Mensagem vazia.');
-  }
-
-  // If Admin locked to local Banco de Dados OR Gemini is in cooldown, serve straight from our 105k KB
-  if (
-    params.robotConfig?.engineMode === 'backup-kb' ||
-    !shouldTryGeminiApi()
-  ) {
-    return runOfflineBackupFlow(
-      effectiveMessage || partialHint,
-      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
-    );
-  }
-
-  let ai: GoogleGenAI;
-  try {
-    ai = getGeminiClient();
-  } catch (err) {
-    const msg = formatGeminiErrorMessage(err).message;
-    markGeminiFailure(msg);
-    return runOfflineBackupFlow(
-      effectiveMessage || partialHint,
-      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
-    );
-  }
-
-  const safeAudioMime =
-    params.mimeType && /^audio\/(webm|ogg|mp4|mpeg|wav|aac)/i.test(params.mimeType)
-      ? params.mimeType.split(';')[0]
-      : 'audio/webm';
-
   const extraPrompt = params.robotConfig?.robotPersonalityPrompt
     ?.trim()
     .slice(0, 2000);
@@ -624,6 +626,119 @@ export async function runRobotMindStream(
       ? `\n\nInstruções adicionais configuradas pelo Administrador Raimundo Netto:\n${extraPrompt}`
       : ''
   }`;
+
+  const runCustomClusterFlow = async (): Promise<ThinkResult | null> => {
+    if (getConfiguredCustomAiSlots().length === 0) return null;
+
+    const queryPrompt =
+      effectiveMessage ||
+      partialHint ||
+      (params.audioBase64
+        ? 'Ouça e responda a pergunta de voz do usuário em português do Brasil.'
+        : '');
+    if (!queryPrompt) return null;
+
+    const customRes = await runCustomAiPoolFailover({
+      prompt: queryPrompt,
+      systemInstruction: dynamicSystemInstruction,
+      history: params.history,
+      audioBase64: params.audioBase64,
+      mimeType: params.mimeType,
+      speak: params.speak,
+      userLocation: params.userLocation,
+      maxWavesConcurrency: 3,
+      timeoutMs: 14000,
+    });
+
+    if (!customRes) return null;
+
+    const resolvedTranscript =
+      customRes.transcript || partialHint || (params.audioBase64 ? 'Comando de voz' : undefined);
+    if (params.audioBase64 && resolvedTranscript) {
+      onEvent?.({ type: 'transcript', text: resolvedTranscript });
+    }
+
+    let workspaceArtifact: WorkspacePayload | null = null;
+    let action: ThinkResult['action'] = null;
+    if (customRes.htmlContent) {
+      workspaceArtifact = {
+        title: `Projeto ${effectiveName}`,
+        mode: 'preview',
+        htmlContent: customRes.htmlContent,
+        codeOrTerminal: customRes.htmlContent,
+        summary: customRes.text,
+        links: customRes.links,
+      };
+      action = 'open_workspace';
+    } else if (customRes.citySearchResult) {
+      action = 'open_photos';
+    } else if (customRes.links.length > 0) {
+      workspaceArtifact = {
+        title: `Pesquisa Multi-API • ${effectiveName}`,
+        mode: 'links',
+        summary: customRes.text,
+        links: customRes.links,
+      };
+      action = 'open_workspace';
+    }
+
+    if (queryPrompt && customRes.text) {
+      recordLearnedQa({
+        question: resolvedTranscript || queryPrompt,
+        answer: customRes.text,
+        action,
+        links: customRes.links,
+        category: `Multi-API (${customRes.slot.label})`,
+      });
+    }
+
+    const mindMs = Date.now() - startedAt;
+    const apiStatus = getApiRouterStatus();
+    const result: ThinkResult = {
+      ...(resolvedTranscript && params.audioBase64 ? { transcript: resolvedTranscript } : {}),
+      replyText: customRes.text,
+      audioBase64: customRes.audioBase64,
+      workspaceArtifact,
+      citySearchResult: customRes.citySearchResult,
+      links: customRes.links,
+      action,
+      activeRouter: `${customRes.slot.label} · ${customRes.slot.model}`,
+      sourceMode: 'gemini-api',
+      apiStatus,
+      timings: {
+        mindMs,
+        totalMs: mindMs,
+      },
+    };
+    onEvent?.({ type: 'preview', result });
+    onEvent?.({ type: 'done', result });
+    return result;
+  };
+
+  if (!effectiveMessage && !params.audioBase64) {
+    throw new Error('Mensagem vazia.');
+  }
+
+  // Always keep Gemini + Multi-API Pool active (never lock voice/audio into offline bank)
+  const geminiSlots = getConfiguredGeminiSlots();
+  const readyGeminiSlots = geminiSlots.filter((s) => isPoolSlotReady(s.id));
+
+  if (!shouldTryGeminiApi() || readyGeminiSlots.length === 0) {
+    const customWinner = await runCustomClusterFlow();
+    if (customWinner) return customWinner;
+
+    if (geminiSlots.length === 0) {
+      return runOfflineBackupFlow(
+        effectiveMessage || partialHint,
+        Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
+      );
+    }
+  }
+
+  const safeAudioMime =
+    params.mimeType && /^audio\/(webm|ogg|mp4|mpeg|wav|aac)/i.test(params.mimeType)
+      ? params.mimeType.split(';')[0]
+      : 'audio/webm';
 
   const contents: Content[] = params.history.slice(-6).map((turn) => ({
     role: turn.role === 'user' ? 'user' : 'model',
@@ -680,12 +795,27 @@ Ouça o áudio completo abaixo com máxima atenção.
     ? (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const)
     : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
 
+  // Fire parallel Custom AI research robots alongside Gemini when searching/answering
+  const parallelResearchText = effectiveMessage || partialHint;
+  const parallelCustomPromise: Promise<CustomAiCallResult | null> =
+    parallelResearchText &&
+    !useBuilderFirst &&
+    getConfiguredCustomAiSlots().length > 0
+      ? runParallelCustomSidekick({
+          prompt: parallelResearchText,
+          systemInstruction: dynamicSystemInstruction,
+          userLocation: params.userLocation,
+          budgetMs: 6500,
+        })
+      : Promise.resolve(null);
+
   const tools = enableSearch
     ? [{ googleSearch: {} }, { functionDeclarations }]
     : [{ functionDeclarations }];
 
   type StreamFunctionCall = { name?: string; args?: unknown };
   let selectedRouter: string = orderedRouters[0];
+  let activeAiClient: GoogleGenAI | null = null;
   let streamedReply = '';
   const collectedLinks: GroundingLink[] = [];
   const seenLinkUris = new Set<string>();
@@ -694,12 +824,13 @@ Ouça o áudio completo abaixo com máxima atenção.
   let lastError: unknown = null;
 
   const consumeStream = async (
+    aiClient: GoogleGenAI,
     model: string,
     contentsToSend: Content[],
     useSearchTool: boolean,
   ) => {
     const thinkingCfg = getFastThinkingConfig(model);
-    const stream = await ai.models.generateContentStream({
+    const stream = await aiClient.models.generateContentStream({
       model,
       contents: contentsToSend,
       config: {
@@ -732,42 +863,122 @@ Ouça o áudio completo abaixo com máxima atenção.
     }
   };
 
-  for (const model of orderedRouters) {
-    try {
-      await consumeStream(model, contents, enableSearch);
-      selectedRouter = model;
-      succeeded = true;
-      break;
-    } catch (err) {
-      lastError = err;
-      streamedReply = '';
-      collectedCalls.length = 0;
-      const errInfo = formatGeminiErrorMessage(err);
-      console.warn(`Mind stream router ${model} fallback:`, errInfo.message);
+  const slotsToTry = [
+    ...readyGeminiSlots,
+    ...geminiSlots.filter((s) => !readyGeminiSlots.includes(s)),
+  ];
 
-      // Do not waste quota/time retrying the exact same model on 429 quota or 403 auth failures
-      if (errInfo.isQuota || errInfo.isAuth) {
-        continue;
-      }
+  for (const keySlot of slotsToTry) {
+    const slotAi = getGeminiClient(keySlot.apiKey);
+    const slotStart = Date.now();
+    for (const model of orderedRouters) {
+      try {
+        await consumeStream(slotAi, model, contents, enableSearch);
+        selectedRouter = `${model} (${keySlot.label})`;
+        activeAiClient = slotAi;
+        markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+        succeeded = true;
+        break;
+      } catch (err) {
+        lastError = err;
+        streamedReply = '';
+        collectedCalls.length = 0;
+        const errInfo = formatGeminiErrorMessage(err);
+        console.warn(`Mind stream ${keySlot.label}/${model} fallback:`, errInfo.message);
 
-      if (enableSearch) {
-        try {
-          await consumeStream(model, contents, false);
-          selectedRouter = `${model}-backup`;
-          succeeded = true;
-          break;
-        } catch (err2) {
-          lastError = err2;
-          streamedReply = '';
-          collectedCalls.length = 0;
+        if (errInfo.isQuota || errInfo.isAuth) {
+          markPoolSlotCooldown(
+            keySlot.id,
+            errInfo.message,
+            errInfo.isQuota ? 180_000 : 120_000,
+          );
+          break; // Immediately rotate to next Gemini key or Custom API Pool
+        }
+
+        if (enableSearch) {
+          try {
+            await consumeStream(slotAi, model, contents, false);
+            selectedRouter = `${model}-backup (${keySlot.label})`;
+            activeAiClient = slotAi;
+            markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+            succeeded = true;
+            break;
+          } catch (err2) {
+            lastError = err2;
+            streamedReply = '';
+            collectedCalls.length = 0;
+            const errInfo2 = formatGeminiErrorMessage(err2);
+            if (errInfo2.isQuota || errInfo2.isAuth) {
+              markPoolSlotCooldown(keySlot.id, errInfo2.message, 180_000);
+              break;
+            }
+          }
         }
       }
     }
+    if (succeeded) break;
   }
 
   if (!succeeded) {
     const errInfo = formatGeminiErrorMessage(lastError);
     markGeminiFailure(errInfo.message);
+
+    // Check if our parallel sidekick already succeeded or run full Custom AI failover pool (up to 30 APIs)
+    const sidekickWinner = await parallelCustomPromise.catch(() => null);
+    if (sidekickWinner) {
+      const resolvedTranscript =
+        sidekickWinner.transcript ||
+        partialHint ||
+        (params.audioBase64 ? 'Comando de voz' : undefined);
+      if (params.audioBase64 && resolvedTranscript) {
+        onEvent?.({ type: 'transcript', text: resolvedTranscript });
+      }
+      const mindMs = Date.now() - startedAt;
+      const sidekickResult: ThinkResult = {
+        ...(resolvedTranscript && params.audioBase64
+          ? { transcript: resolvedTranscript }
+          : {}),
+        replyText: sidekickWinner.text,
+        audioBase64: sidekickWinner.audioBase64,
+        workspaceArtifact: sidekickWinner.htmlContent
+          ? {
+              title: `Projeto ${effectiveName}`,
+              mode: 'preview',
+              htmlContent: sidekickWinner.htmlContent,
+              codeOrTerminal: sidekickWinner.htmlContent,
+              summary: sidekickWinner.text,
+              links: sidekickWinner.links,
+            }
+          : sidekickWinner.links.length > 0
+            ? {
+                title: `Pesquisa Multi-API • ${effectiveName}`,
+                mode: 'links',
+                summary: sidekickWinner.text,
+                links: sidekickWinner.links,
+              }
+            : null,
+        citySearchResult: sidekickWinner.citySearchResult,
+        links: sidekickWinner.links,
+        action: sidekickWinner.htmlContent
+          ? 'open_workspace'
+          : sidekickWinner.citySearchResult
+            ? 'open_photos'
+            : sidekickWinner.links.length > 0
+              ? 'open_workspace'
+              : null,
+        activeRouter: `${sidekickWinner.slot.label} · ${sidekickWinner.slot.model}`,
+        sourceMode: 'gemini-api',
+        apiStatus: getApiRouterStatus(),
+        timings: { mindMs, totalMs: mindMs },
+      };
+      onEvent?.({ type: 'preview', result: sidekickResult });
+      onEvent?.({ type: 'done', result: sidekickResult });
+      return sidekickResult;
+    }
+
+    const customWinner = await runCustomClusterFlow();
+    if (customWinner) return customWinner;
+
     return runOfflineBackupFlow(
       effectiveMessage || partialHint,
       Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
@@ -775,6 +986,20 @@ Ouça o áudio completo abaixo com máxima atenção.
   }
 
   markGeminiSuccess();
+
+  // Merge any grounded research links captured by parallel Custom AI robots (max 120ms wait)
+  const parallelSidekick = await Promise.race([
+    parallelCustomPromise,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 120)),
+  ]);
+  if (parallelSidekick?.links?.length) {
+    for (const link of parallelSidekick.links) {
+      if (!seenLinkUris.has(link.uri)) {
+        seenLinkUris.add(link.uri);
+        collectedLinks.push(link);
+      }
+    }
+  }
 
   const parsedInline = extractInlineTranscript(streamedReply);
   if (parsedInline.transcript) {
@@ -950,9 +1175,10 @@ Ouça o áudio completo abaixo com máxima atenção.
   onEvent?.({ type: 'preview', result: baseResult });
 
   const ttsStart = Date.now();
-  const audioBase64 = params.speak
-    ? await synthesizeSpeechWav(ai, replyText)
-    : null;
+  const audioBase64 =
+    params.speak && activeAiClient
+      ? await synthesizeSpeechWav(activeAiClient, replyText)
+      : null;
   const ttsMs = params.speak ? Date.now() - ttsStart : 0;
   const totalMs = Date.now() - startedAt;
 
@@ -985,7 +1211,6 @@ export async function analyzeUploadedMedia(params: {
     ? params.mimeType.split(';')[0]
     : 'image/png';
 
-  const ai = getGeminiClient();
   const userInstruction =
     params.instruction?.trim() ||
     'Analise esta imagem ou quadro de vídeo e sugira ajustes ideais de edição (brilho, contraste, saturação, matiz e vinheta).';
@@ -1007,57 +1232,87 @@ Limites numéricos: brightness (60..160, padrão 100), contrast (60..160, padrã
 Pedido do usuário: ${userInstruction}`;
 
   const mediaRouters = ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const;
-  let lastError: unknown = null;
-  for (const model of mediaRouters) {
-    try {
-      const response = await ai.models.generateContent({
-        model,
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: safeMime,
-                data: params.imageBase64,
-              },
-            },
-            { text: prompt },
-          ],
-        },
-        config: {
-          ...getFastThinkingConfig(model),
-          responseMimeType: 'application/json',
-        },
-      });
+  const geminiSlots = getConfiguredGeminiSlots();
+  const orderedSlots = [
+    ...geminiSlots.filter((s) => isPoolSlotReady(s.id)),
+    ...geminiSlots.filter((s) => !isPoolSlotReady(s.id)),
+  ];
 
-      const raw = (response.text ?? '{}').trim();
-      const parsed = JSON.parse(raw) as Partial<MediaAnalysisResult>;
-      const f = parsed.suggestedFilters;
-      return {
-        feedback:
-          typeof parsed.feedback === 'string' && parsed.feedback.trim()
-            ? parsed.feedback.trim()
-            : 'Análise concluída por Jhon. Ajustes recomendados aplicados.',
-        suggestedFilters: f
-          ? {
-              brightness: Math.min(160, Math.max(60, Number(f.brightness) || 100)),
-              contrast: Math.min(160, Math.max(60, Number(f.contrast) || 100)),
-              saturation: Math.min(200, Math.max(0, Number(f.saturation) || 100)),
-              hue: Math.min(180, Math.max(-180, Number(f.hue) || 0)),
-              vignette: Math.min(80, Math.max(0, Number(f.vignette) || 0)),
-              overlayText:
-                typeof f.overlayText === 'string'
-                  ? f.overlayText.slice(0, 60)
-                  : '',
-            }
-          : undefined,
-      };
-    } catch (err) {
-      lastError = err;
-      console.warn(
-        `Media analysis router ${model} fallback:`,
-        err instanceof Error ? err.message : err,
-      );
+  let lastError: unknown = null;
+  for (const slot of orderedSlots) {
+    const ai = getGeminiClient(slot.apiKey);
+    for (const model of mediaRouters) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: {
+            parts: [
+              {
+                inlineData: {
+                  mimeType: safeMime,
+                  data: params.imageBase64,
+                },
+              },
+              { text: prompt },
+            ],
+          },
+          config: {
+            ...getFastThinkingConfig(model),
+            responseMimeType: 'application/json',
+          },
+        });
+
+        const raw = (response.text ?? '{}').trim();
+        const parsed = JSON.parse(raw) as Partial<MediaAnalysisResult>;
+        const f = parsed.suggestedFilters;
+        return {
+          feedback:
+            typeof parsed.feedback === 'string' && parsed.feedback.trim()
+              ? parsed.feedback.trim()
+              : 'Análise concluída por Jhon. Ajustes recomendados aplicados.',
+          suggestedFilters: f
+            ? {
+                brightness: Math.min(160, Math.max(60, Number(f.brightness) || 100)),
+                contrast: Math.min(160, Math.max(60, Number(f.contrast) || 100)),
+                saturation: Math.min(200, Math.max(0, Number(f.saturation) || 100)),
+                hue: Math.min(180, Math.max(-180, Number(f.hue) || 0)),
+                vignette: Math.min(80, Math.max(0, Number(f.vignette) || 0)),
+                overlayText:
+                  typeof f.overlayText === 'string'
+                    ? f.overlayText.slice(0, 60)
+                    : '',
+              }
+            : undefined,
+        };
+      } catch (err) {
+        lastError = err;
+        const info = formatGeminiErrorMessage(err);
+        if (info.isQuota || info.isAuth) {
+          markPoolSlotCooldown(slot.id, info.message, 180_000);
+          break;
+        }
+      }
     }
+  }
+
+  // Failover vision analysis to Custom AI pool
+  const customVision = await runCustomAiPoolFailover({
+    prompt: userInstruction,
+    imageBase64: params.imageBase64,
+    mimeType: safeMime,
+  });
+  if (customVision) {
+    return {
+      feedback: customVision.text,
+      suggestedFilters: {
+        brightness: 106,
+        contrast: 108,
+        saturation: 110,
+        hue: 0,
+        vignette: 15,
+        overlayText: '',
+      },
+    };
   }
 
   throw lastError instanceof Error

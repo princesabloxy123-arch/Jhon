@@ -188,17 +188,14 @@ export default function App() {
   >('package_locked');
   const [apiRouterStatus, setApiRouterStatus] =
     useState<ApiRouterStatus | null>(null);
-  const [preferredEngine, setPreferredEngine] = useState<RobotSourceMode | null>(
-    () => {
-      if (typeof window === 'undefined') return null;
-      try {
-        const saved = localStorage.getItem('jhon_preferred_engine');
-        return saved === 'backup-kb' || saved === 'gemini-api' ? saved : null;
-      } catch {
-        return null;
-      }
-    },
-  );
+
+  useEffect(() => {
+    try {
+      localStorage.removeItem('jhon_preferred_engine');
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
 
   const isOwnerAdmin = isAuthorizedUser(user) && isOwnerAdminEmail(user.email);
   const isPackageUnlocked = Boolean(
@@ -293,95 +290,62 @@ export default function App() {
       const data = (await res.json()) as { status?: ApiRouterStatus };
       if (data.status) {
         setApiRouterStatus(data.status);
-        if (data.status.manualBankOnly) {
-          setPreferredEngine('backup-kb');
-        }
       }
     } catch {
       // Ignore status check error
     }
   }, []);
 
-  const handleSwitchRobotEngine = useCallback(
-    async (
-      engine: RobotSourceMode,
-    ): Promise<{ ok: boolean; message: string }> => {
-      try {
-        const headers: Record<string, string> = {
-          'Content-Type': 'application/json',
-        };
-        if (adminToken) {
-          headers.Authorization = `Bearer ${adminToken}`;
-        }
-        const payload =
-          adminToken && engine === 'backup-kb'
-            ? { action: 'set_engine', engine: 'backup-kb' }
-            : adminToken && engine === 'gemini-api'
-              ? { action: 'set_engine', engine: 'gemini-api' }
-              : { action: 'probe' };
+  const handleProbeApiPool = useCallback(async (): Promise<{
+    ok: boolean;
+    message: string;
+  }> => {
+    try {
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+      };
+      if (adminToken) {
+        headers.Authorization = `Bearer ${adminToken}`;
+      }
 
-        const res = await fetch('/api/robot/kb', {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(payload),
-        });
-        const data = (await res.json()) as {
-          ok?: boolean;
-          message?: string;
-          error?: string;
-          status?: ApiRouterStatus;
-        };
-        if (data.status) {
-          setApiRouterStatus(data.status);
-        }
+      const res = await fetch('/api/robot/kb', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ action: 'probe' }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+        status?: ApiRouterStatus;
+      };
+      if (data.status) {
+        setApiRouterStatus(data.status);
+      }
 
-        if (engine === 'backup-kb' && data.ok) {
-          setPreferredEngine('backup-kb');
-          try {
-            localStorage.setItem('jhon_preferred_engine', 'backup-kb');
-          } catch {
-            // Ignore storage error
-          }
-          return {
-            ok: true,
-            message:
-              data.message ||
-              'Robô conectado ao nosso Banco de Dados para pesquisas e microfone.',
-          };
-        }
-
-        if (engine === 'gemini-api' && data.ok) {
-          setPreferredEngine('gemini-api');
-          try {
-            localStorage.setItem('jhon_preferred_engine', 'gemini-api');
-          } catch {
-            // Ignore storage error
-          }
-          return {
-            ok: true,
-            message:
-              data.message ||
-              'Gemini ativado! Pesquisas de texto e microfone reconectadas ao Gemini.',
-          };
-        }
-
+      if (data.ok) {
         return {
-          ok: false,
+          ok: true,
           message:
             data.message ||
-            data.error ||
-            'Gemini ainda não respondeu no momento. O robô continua operando normalmente no nosso Banco de Dados.',
-        };
-      } catch {
-        return {
-          ok: false,
-          message:
-            'Não foi possível concluir a troca agora. O robô segue funcionando pelo nosso Banco de Dados.',
+            'Cluster Gemini + APIs Customizadas testado e conectado para voz e pesquisas.',
         };
       }
-    },
-    [adminToken],
-  );
+
+      return {
+        ok: false,
+        message:
+          data.message ||
+          data.error ||
+          'Nenhuma chave de API respondeu no momento. Verifique as variáveis na Vercel.',
+      };
+    } catch {
+      return {
+        ok: false,
+        message: 'Não foi possível testar as APIs agora. Tente novamente.',
+      };
+    }
+  }, [adminToken]);
 
   useEffect(() => {
     if (standaloneSiteId) return;
@@ -1060,11 +1024,6 @@ export default function App() {
               robotName: platformConfigRef.current.robotName,
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
-              engineMode:
-                preferredEngine === 'backup-kb' ||
-                apiRouterStatus?.manualBankOnly
-                  ? 'backup-kb'
-                  : undefined,
             },
           },
           {
@@ -1192,11 +1151,6 @@ export default function App() {
               robotName: platformConfigRef.current.robotName,
               robotPersonalityPrompt:
                 platformConfigRef.current.robotPersonalityPrompt,
-              engineMode:
-                preferredEngine === 'backup-kb' ||
-                apiRouterStatus?.manualBankOnly
-                  ? 'backup-kb'
-                  : undefined,
             },
           },
           {
@@ -1328,10 +1282,11 @@ export default function App() {
   } = useRobotVoice({
     activityState,
     isTurnBusy,
-    apiInCooldown:
-      preferredEngine === 'backup-kb' ||
-      apiRouterStatus?.mode === 'backup-kb' ||
-      Boolean(apiRouterStatus?.manualBankOnly),
+    apiInCooldown: Boolean(
+      apiRouterStatus &&
+        !apiRouterStatus.shouldTryGemini &&
+        (apiRouterStatus.healthyApiNodesCount ?? 0) === 0,
+    ),
     onSpeechCaptured: handleSpeechCaptured,
   });
 
@@ -2103,8 +2058,7 @@ export default function App() {
           }}
           onDeleteSite={handleDeletePublishedSite}
           apiRouterStatus={apiRouterStatus}
-          preferredEngine={preferredEngine}
-          onSwitchRobotEngine={handleSwitchRobotEngine}
+          onProbeApiPool={handleProbeApiPool}
           onRefreshApiStatus={refreshApiRouterStatus}
         />
       </main>

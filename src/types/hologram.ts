@@ -220,6 +220,18 @@ export interface PlatformUser {
 
 export type RobotSourceMode = 'gemini-api' | 'backup-kb';
 
+export interface ApiNodeSummary {
+  id: string;
+  kind: 'gemini' | 'custom';
+  label: string;
+  model: string;
+  host: string;
+  status: 'ready' | 'cooldown';
+  cooldownRemainingSec: number;
+  successCount: number;
+  lastLatencyMs: number | null;
+}
+
 export interface ApiRouterStatus {
   mode: RobotSourceMode;
   manualBankOnly: boolean;
@@ -233,6 +245,12 @@ export interface ApiRouterStatus {
   learnedEntriesCount: number;
   customEntriesCount: number;
   totalIndexedCount: number;
+  geminiKeysCount?: number;
+  customApisCount?: number;
+  totalApiNodesCount?: number;
+  healthyApiNodesCount?: number;
+  activeProviderLabel?: string;
+  apiNodes?: ApiNodeSummary[];
 }
 
 export interface KbCacheEntry {

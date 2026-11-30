@@ -200,8 +200,28 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
     envVarsNeeded: [
       {
         name: 'GEMINI_API_KEY',
-        description: 'Chave da API Gemini para voz, mente e análise de mídia do robô',
+        description: 'Chave principal Gemini + chaves extras GEMINI_API_KEY_1..30 (failover automático)',
         required: true,
+      },
+      {
+        name: 'CUSTOM_AI_API_KEY',
+        description: 'Chave da API customizada principal + slots abertos CUSTOM_AI_API_KEY_1..30',
+        required: false,
+      },
+      {
+        name: 'CUSTOM_AI_MODEL',
+        description: 'Modelo da API customizada (ex: Net) + CUSTOM_AI_MODEL_1..30',
+        required: false,
+      },
+      {
+        name: 'CUSTOM_AI_API_URL',
+        description: 'URL principal + CUSTOM_AI_API_URL_1 até CUSTOM_AI_API_URL_10 (e até _30)',
+        required: false,
+      },
+      {
+        name: 'ADMIN_ACCESS_PASSCODE',
+        description: 'Senha master do painel Administrador Raimundo Netto (compatível com JHON_ADMIN_PASSCODE)',
+        required: false,
       },
       {
         name: 'GOOGLE_MAPS_API_KEY',
@@ -211,11 +231,6 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
       {
         name: 'JHON_BANK_PASSCODE',
         description: 'Senha do servidor para desbloquear o Banco Jhon',
-        required: false,
-      },
-      {
-        name: 'JHON_ADMIN_PASSCODE',
-        description: 'Senha master do painel Administrador Raimundo Netto',
         required: false,
       },
       {
