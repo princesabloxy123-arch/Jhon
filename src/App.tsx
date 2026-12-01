@@ -30,6 +30,7 @@ import {
 import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
 import { AuthRegistrationModal } from './components/AuthRegistrationModal';
+import { FloatingGpsWidget } from './components/FloatingGpsWidget';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { HologramCanvas } from './components/HologramCanvas';
 import { OfflineIndicator } from './components/OfflineIndicator';
@@ -1635,6 +1636,26 @@ export default function App() {
             }}
           />
 
+          {/* Bottom-Right Floating Footer GPS 3D Tourism Quick-Tab */}
+          <FloatingGpsWidget
+            hidden={Boolean(modalBlockingMainMic || workspaceOpen)}
+            userLocation={userLocation}
+            citySearch={citySearch}
+            onUpdateUserLocation={setUserLocation}
+            onUpdateCitySearch={setCitySearch}
+            onBeforePlaceSearch={consumeSearchQuota}
+            onOpenGpsTab={() => {
+              setActiveTab('preview');
+              setPreviewSubMode('gps');
+              setWorkspaceOpen(true);
+            }}
+            onAskJhonAboutSpot={(spot) => {
+              void processUserPrompt(
+                `Me dê um resumo turístico e dicas de visitação sobre ${spot.name} (${spot.address}).`,
+              );
+            }}
+          />
+
           {/* Top-Left Password-Gated PWA App Installer with Slow-Blinking Notification */}
           <PWAInstallButton
             pwaInstall={pwaInstall}
@@ -1709,7 +1730,7 @@ export default function App() {
           ) : null}
 
           {/* Side Voice & Conflict-Free Auto-Standby Controls Beside Robot */}
-          <div className="absolute right-4 sm:right-7 top-1/2 -translate-y-1/2 z-20 flex flex-col items-end gap-2.5">
+          <div className="absolute right-4 sm:right-6 top-20 sm:top-24 z-20 flex flex-col items-end gap-2.5">
             <div
               role="status"
               aria-live="polite"

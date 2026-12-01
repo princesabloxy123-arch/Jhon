@@ -163,7 +163,7 @@ export function FloatingSmartTips({
         type="button"
         onClick={() => setMinimized(false)}
         aria-label={`Mostrar barra rolante de dicas de ${robotName}`}
-        className="fixed bottom-24 left-3 sm:bottom-6 sm:left-5 z-20 inline-flex items-center gap-2 px-3 py-2 rounded-full bg-[#070d1c]/88 hover:bg-sky-500/20 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors"
+        className="fixed bottom-20 left-2.5 sm:bottom-6 sm:left-5 z-20 inline-flex items-center gap-2 px-3 py-2 rounded-full bg-transparent hover:bg-sky-500/15 border border-sky-400/35 text-xs font-medium text-sky-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] transition-colors"
       >
         <Sparkles className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
         <span>Dicas ao vivo</span>
@@ -176,11 +176,11 @@ export function FloatingSmartTips({
   return (
     <aside
       aria-label={`Barra rolante interativa de ${robotName}`}
-      className="fixed bottom-24 left-3 sm:bottom-6 sm:left-5 z-20 w-[260px] sm:w-[305px] h-[230px] sm:h-[260px] flex flex-col rounded-2xl bg-[#070d1c]/88 border border-sky-400/35 backdrop-blur-md shadow-[0_0_28px_rgba(56,189,248,0.22)] overflow-hidden text-left"
+      className="fixed bottom-[340px] left-2.5 sm:bottom-6 sm:left-5 z-20 w-[235px] sm:w-[305px] h-[155px] sm:h-[260px] flex flex-col rounded-2xl bg-transparent border border-sky-400/20 overflow-hidden text-left"
     >
       {/* Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-[#050811]/75 shrink-0">
-        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-transparent shrink-0">
+        <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
           <Sparkles className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
           <span>Dicas {robotName} • Opções & Web</span>
         </div>
@@ -191,7 +191,7 @@ export function FloatingSmartTips({
             onClick={() => setPaused((p) => !p)}
             title={paused ? 'Retomar rolagem' : 'Pausar rolagem'}
             aria-label={paused ? 'Retomar rolagem das dicas' : 'Pausar rolagem das dicas'}
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
           >
             {paused ? (
               <Play className="w-3 h-3" aria-hidden="true" />
@@ -204,7 +204,7 @@ export function FloatingSmartTips({
             onClick={() => setMinimized(true)}
             title="Minimizar dicas"
             aria-label="Minimizar dicas"
-            className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-white/10 transition-colors"
+            className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10 transition-colors"
           >
             <Minimize2 className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
@@ -212,10 +212,7 @@ export function FloatingSmartTips({
       </div>
 
       {/* Vertical Bottom-to-Top Slow Scrolling Feed */}
-      <div className="jhon-vertical-ticker-wrap relative flex-1 min-h-0 overflow-hidden">
-        <div className="pointer-events-none absolute inset-x-0 top-0 h-5 bg-gradient-to-b from-[#070d1c] to-transparent z-10" />
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-6 bg-gradient-to-t from-[#070d1c] to-transparent z-10" />
-
+      <div className="jhon-vertical-ticker-wrap relative flex-1 min-h-0 overflow-hidden bg-transparent">
         <div
           className={`px-2.5 py-2 space-y-2.5 ${
             paused ? '' : 'jhon-vertical-ticker'
@@ -235,18 +232,18 @@ export function FloatingSmartTips({
                     onTriggerPrompt(tip.prompt);
                   }
                 }}
-                className={`w-full text-left rounded-xl border p-2.5 transition-colors space-y-1.5 group ${
+                className={`w-full text-left rounded-xl border p-2.5 transition-colors space-y-1.5 group bg-transparent ${
                   isFeatured
-                    ? 'bg-sky-500/18 border-sky-400/55 shadow-[0_0_14px_rgba(56,189,248,0.18)]'
-                    : 'bg-[#0b1326]/90 hover:bg-sky-500/15 border-white/10 hover:border-sky-400/40'
+                    ? 'border-sky-400/50 bg-sky-500/10'
+                    : 'border-white/15 hover:border-sky-400/40 hover:bg-sky-500/10'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                   <span
                     className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-semibold border ${
                       tip.category === 'opcoes'
-                        ? 'bg-sky-500/20 border-sky-400/35 text-sky-200'
-                        : 'bg-emerald-500/20 border-emerald-400/35 text-emerald-200'
+                        ? 'bg-sky-500/15 border-sky-400/35 text-sky-200'
+                        : 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200'
                     }`}
                   >
                     {tip.category === 'opcoes' ? (
@@ -262,10 +259,10 @@ export function FloatingSmartTips({
                   </span>
                 </div>
 
-                <h4 className="text-[11px] font-semibold text-white leading-snug">
+                <h4 className="text-[11px] font-semibold text-white leading-snug drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                   {tip.title}
                 </h4>
-                <p className="text-[10px] text-slate-300 leading-relaxed line-clamp-2">
+                <p className="text-[10px] text-slate-200 leading-relaxed line-clamp-2 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
                   {tip.description}
                 </p>
               </button>

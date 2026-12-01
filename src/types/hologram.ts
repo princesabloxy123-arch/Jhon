@@ -73,6 +73,23 @@ export interface CitySearchResult {
   quotaExceeded?: boolean;
 }
 
+export interface TouristSpotItem {
+  id: string;
+  name: string;
+  category: string;
+  address: string;
+  location: { lat: number; lng: number };
+  googleMapsUri: string;
+  photoUri?: string;
+}
+
+export interface TourismDiscoveryResult {
+  source: 'google-places' | 'openstreetmap' | 'custom-gps';
+  queryUsed: string;
+  spots: TouristSpotItem[];
+  quotaExceeded?: boolean;
+}
+
 export interface GroundingLink {
   title: string;
   uri: string;

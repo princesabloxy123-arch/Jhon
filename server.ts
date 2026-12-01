@@ -11,6 +11,7 @@ import {
   type HistoryTurn,
 } from './api/_lib/geminiRobot.js';
 import {
+  discoverTouristSpots,
   getGoogleMapsApiKey,
   searchCityPhotosAndPlace,
 } from './api/_lib/placesAndImages.js';
@@ -240,6 +241,47 @@ async function startServer() {
         error instanceof Error
           ? error.message
           : 'Erro ao buscar fotos e localização no Google Maps.';
+      return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.post('/api/places/tourism', async (req, res) => {
+    try {
+      const { query, lat, lng, cycle } = req.body as {
+        query?: unknown;
+        lat?: unknown;
+        lng?: unknown;
+        cycle?: unknown;
+      };
+
+      const validLat =
+        typeof lat === 'number' && Number.isFinite(lat) ? lat : undefined;
+      const validLng =
+        typeof lng === 'number' && Number.isFinite(lng) ? lng : undefined;
+      const validQuery =
+        typeof query === 'string' && query.trim()
+          ? query.trim().slice(0, 180)
+          : undefined;
+      const validCycle =
+        typeof cycle === 'number' && Number.isFinite(cycle) ? cycle : 0;
+
+      const result = await discoverTouristSpots({
+        lat: validLat,
+        lng: validLng,
+        query: validQuery,
+        cycle: validCycle,
+      });
+
+      if (result.quotaExceeded) {
+        return res.status(429).json(result);
+      }
+      return res.json(result);
+    } catch (error) {
+      console.error('Places tourism error:', error);
+      const msg =
+        error instanceof Error
+          ? error.message
+          : 'Erro ao buscar pontos turísticos.';
       return res.status(500).json({ error: msg });
     }
   });
