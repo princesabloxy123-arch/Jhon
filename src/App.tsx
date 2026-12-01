@@ -33,6 +33,7 @@ import { AuthRegistrationModal } from './components/AuthRegistrationModal';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { HologramCanvas } from './components/HologramCanvas';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import {
   loadSiteLocalFallback,
@@ -1632,6 +1633,13 @@ export default function App() {
               }
               setWorkspaceOpen(true);
             }}
+          />
+
+          {/* Top-Left Password-Gated PWA App Installer with Slow-Blinking Notification */}
+          <PWAInstallButton
+            pwaInstall={pwaInstall}
+            isRegistered={Boolean(isAuthorizedUser(user) && userProfile)}
+            variant="floating-top-left"
           />
 
           {/* Main Screen Administrator Button (Raimundo Netto) */}

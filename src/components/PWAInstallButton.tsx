@@ -1,5 +1,15 @@
 import { useState, type FormEvent } from 'react';
-import { CheckCircle2, Download, KeyRound, Lock, Share, Smartphone, X } from 'lucide-react';
+import {
+  Bell,
+  CheckCircle2,
+  Download,
+  KeyRound,
+  Lock,
+  Share,
+  Smartphone,
+  UserCheck,
+  X,
+} from 'lucide-react';
 import { verifyPasscodeOnServer } from '../lib/robotMemory';
 
 export interface PWAInstallState {
@@ -12,13 +22,15 @@ export interface PWAInstallState {
 interface PWAInstallButtonProps {
   pwaInstall: PWAInstallState;
   isRegistered: boolean;
-  variant?: 'header' | 'panel-card';
+  variant?: 'header' | 'panel-card' | 'floating-top-left';
+  onRequestRegister?: () => void;
 }
 
 export function PWAInstallButton({
   pwaInstall,
   isRegistered,
   variant = 'header',
+  onRequestRegister,
 }: PWAInstallButtonProps) {
   const { isInstallable, isInstalled, isIOS, install } = pwaInstall;
   const [modalOpen, setModalOpen] = useState(false);
@@ -28,12 +40,17 @@ export function PWAInstallButton({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
-  if (!isRegistered) {
+  // Inside drawer header / panel card, keep strictly visible to registered users
+  if (variant !== 'floating-top-left' && !isRegistered) {
     return null;
   }
 
   const handleVerify = async (e: FormEvent) => {
     e.preventDefault();
+    if (!isRegistered) {
+      setErrorMsg('Faça seu cadastro com Google primeiro para instalar o aplicativo.');
+      return;
+    }
     if (!passcode.trim() || checking) return;
     setChecking(true);
     setErrorMsg(null);
@@ -119,6 +136,82 @@ export function PWAInstallButton({
     );
   };
 
+  const renderModal = () =>
+    modalOpen ? (
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
+        <div className="w-full max-w-sm rounded-2xl bg-[#070d1c] border border-sky-400/35 p-5 shadow-2xl space-y-3.5 text-slate-100">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-white flex items-center gap-2">
+              <Smartphone className="w-4 h-4 text-sky-300" />
+              <span>Instalar App • Acesso com Senha</span>
+            </h3>
+            <button
+              type="button"
+              onClick={() => setModalOpen(false)}
+              aria-label="Fechar instalador"
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {!isRegistered ? (
+            <div className="space-y-3">
+              <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3 text-xs text-amber-100 leading-relaxed">
+                <UserCheck className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                <span>
+                  O instalador do aplicativo é liberado apenas para usuários cadastrados. Conclua seu cadastro gratuito primeiro e depois informe a senha de instalação.
+                </span>
+              </div>
+              {onRequestRegister && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModalOpen(false);
+                    onRequestRegister();
+                  }}
+                  className="w-full py-2.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/45 text-xs font-semibold text-white"
+                >
+                  Ir para Cadastro
+                </button>
+              )}
+            </div>
+          ) : !unlocked ? (
+            <form onSubmit={handleVerify} className="space-y-3">
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Instalador protegido por senha para usuários cadastrados. Informe a senha para baixar e instalar o aplicativo:
+              </p>
+              <div className="relative">
+                <KeyRound className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="password"
+                  value={passcode}
+                  onChange={(e) => {
+                    setPasscode(e.target.value);
+                    setErrorMsg(null);
+                  }}
+                  placeholder="Digite a senha do instalador..."
+                  autoFocus
+                  className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#040814] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
+                />
+              </div>
+              {errorMsg && <p className="text-xs text-rose-300">{errorMsg}</p>}
+              <button
+                type="submit"
+                disabled={checking || !passcode.trim()}
+                className="w-full inline-flex items-center justify-center gap-1.5 py-2.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-semibold text-white"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>{checking ? 'Verificando...' : 'Desbloquear Instalador'}</span>
+              </button>
+            </form>
+          ) : (
+            renderUnlockedContent()
+          )}
+        </div>
+      </div>
+    ) : null;
+
   if (variant === 'panel-card') {
     return (
       <div className="rounded-xl border border-sky-400/30 bg-[#081326] p-3.5 space-y-3">
@@ -175,13 +268,60 @@ export function PWAInstallButton({
     );
   }
 
+  if (variant === 'floating-top-left') {
+    return (
+      <>
+        <button
+          type="button"
+          onClick={() => setModalOpen(true)}
+          aria-label="Instalar aplicativo com senha"
+          title={
+            isInstalled
+              ? 'Aplicativo já instalado • Ver status'
+              : 'Notificação: Instalar App (Exige cadastro e senha)'
+          }
+          className={`absolute top-4 left-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#070d1c]/90 hover:bg-sky-500/25 border backdrop-blur-md transition-colors ${
+            isInstalled
+              ? 'border-emerald-400/45 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
+              : 'jhon-slow-blink border-sky-400/55 text-sky-100'
+          }`}
+        >
+          <span className="relative flex items-center justify-center">
+            {isInstalled ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+            ) : (
+              <>
+                <Download className="w-4 h-4 text-sky-300" aria-hidden="true" />
+                <span
+                  aria-hidden="true"
+                  className="jhon-slow-dot-blink absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
+                />
+              </>
+            )}
+          </span>
+          <span className="text-xs font-medium tracking-wide">
+            {isInstalled ? 'App Instalado' : 'Instalar App'}
+          </span>
+          {!isInstalled && (
+            <span className="inline-flex items-center gap-1 pl-1.5 border-l border-white/15 text-[10px] font-semibold text-amber-200">
+              <Bell className="w-3 h-3 text-amber-300 jhon-slow-dot-blink" aria-hidden="true" />
+              <span className="hidden sm:inline">Com senha</span>
+            </span>
+          )}
+        </button>
+
+        {renderModal()}
+      </>
+    );
+  }
+
   return (
     <>
       <button
         type="button"
         onClick={() => setModalOpen(true)}
         aria-label="Instalar aplicativo com senha no painel"
-        title="Instalar App (Acesso exclusivo no painel para cadastrados)"
+        title="Instalar App (Acesso exclusivo para cadastrados com senha)"
         className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-xs font-medium text-sky-100 transition-colors"
       >
         <Download className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
@@ -190,57 +330,7 @@ export function PWAInstallButton({
         </span>
       </button>
 
-      {modalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-2xl bg-[#070d1c] border border-sky-400/35 p-5 shadow-2xl space-y-3.5 text-slate-100">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-semibold text-white flex items-center gap-2">
-                <Smartphone className="w-4 h-4 text-sky-300" />
-                <span>Instalar App • Cadastrados</span>
-              </h3>
-              <button
-                type="button"
-                onClick={() => setModalOpen(false)}
-                aria-label="Fechar instalador"
-                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-white/10"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            {!unlocked ? (
-              <form onSubmit={handleVerify} className="space-y-3">
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  A instalação do aplicativo está disponível apenas neste painel para usuários cadastrados. Informe a senha de instalação:
-                </p>
-                <input
-                  type="password"
-                  value={passcode}
-                  onChange={(e) => {
-                    setPasscode(e.target.value);
-                    setErrorMsg(null);
-                  }}
-                  placeholder="Digite a senha do instalador..."
-                  autoFocus
-                  className="w-full h-10 px-3 rounded-xl bg-[#040814] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
-                />
-                {errorMsg && (
-                  <p className="text-xs text-rose-300">{errorMsg}</p>
-                )}
-                <button
-                  type="submit"
-                  disabled={checking || !passcode.trim()}
-                  className="w-full py-2.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-semibold text-white"
-                >
-                  {checking ? 'Verificando...' : 'Desbloquear Instalador'}
-                </button>
-              </form>
-            ) : (
-              renderUnlockedContent()
-            )}
-          </div>
-        </div>
-      )}
+      {renderModal()}
     </>
   );
 }

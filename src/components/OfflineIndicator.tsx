@@ -10,7 +10,7 @@ export function OfflineIndicator() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed top-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-500/95 border border-amber-300/60 px-3 py-1.5 text-xs font-medium text-slate-950 shadow-lg backdrop-blur-sm"
+      className="fixed top-16 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-500/95 border border-amber-300/60 px-3 py-1.5 text-xs font-medium text-slate-950 shadow-lg backdrop-blur-sm"
     >
       <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
       <span>Modo Offline — Usando cache local</span>
