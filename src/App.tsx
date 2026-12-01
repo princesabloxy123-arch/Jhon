@@ -31,6 +31,8 @@ import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
 import { AuthRegistrationModal } from './components/AuthRegistrationModal';
 import { HologramCanvas } from './components/HologramCanvas';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import {
   loadSiteLocalFallback,
@@ -1614,6 +1616,11 @@ export default function App() {
             audioLevelRef={audioLevelRef}
           />
 
+          {/* In-App PWA Install Button (Top Left, hidden when standalone/installed) */}
+          <div className="absolute top-4 left-4 z-20">
+            <PWAInstallButton />
+          </div>
+
           {/* Main Screen Administrator Button (Raimundo Netto) */}
           <button
             type="button"
@@ -2061,6 +2068,8 @@ export default function App() {
           onProbeApiPool={handleProbeApiPool}
           onRefreshApiStatus={refreshApiRouterStatus}
         />
+
+        <OfflineIndicator />
       </main>
     </div>
   );
