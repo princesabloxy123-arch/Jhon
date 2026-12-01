@@ -178,7 +178,7 @@ export default function App() {
   } | null>(null);
   const [citySearch, setCitySearch] = useState<CitySearchResult | null>(null);
 
-  // Admin Raimundo Netto, Global Config, User Blocking & 10-Search Paywall State
+  // Admin Raimundo Netto, Global Config, User Blocking & 50-Search Paywall State
   const [platformConfig, setPlatformConfig] = useState<PlatformConfig>(
     DEFAULT_PLATFORM_CONFIG,
   );
@@ -674,7 +674,7 @@ export default function App() {
     }
     const used =
       platformUserRef.current?.searchCount ?? localSearchCountRef.current;
-    const maxFree = platformConfigRef.current.maxFreeSearches || 10;
+    const maxFree = platformConfigRef.current.maxFreeSearches || 50;
     if (used >= maxFree) {
       setPaywallReason('search_limit');
       setPaywallOpen(true);
@@ -1097,7 +1097,7 @@ export default function App() {
       if (!isPackageUnlockedRef.current) {
         const used =
           platformUserRef.current?.searchCount ?? localSearchCountRef.current;
-        const maxFree = platformConfigRef.current.maxFreeSearches || 10;
+        const maxFree = platformConfigRef.current.maxFreeSearches || 50;
         if (used >= maxFree) {
           setPaywallReason('search_limit');
           setPaywallOpen(true);
@@ -1243,6 +1243,14 @@ export default function App() {
     [applyThinkResponse, consumeSearchQuota, fetchThinkStream],
   );
 
+  const hasReachedSearchLimit = Boolean(
+    !isPackageUnlocked &&
+      !isThinking &&
+      !isSpeaking &&
+      turnPhase === 'idle' &&
+      searchesUsed >= (platformConfig.maxFreeSearches || 50),
+  );
+
   // Derive Jhon visual activity state & strict turn-taking gate
   const [micActiveFlag, setMicActiveFlag] = useState(true);
   const modalBlockingMainMic =
@@ -1250,6 +1258,7 @@ export default function App() {
     (authChecked &&
       !standaloneSiteId &&
       (!isAuthorizedUser(user) || (!profileLoading && !userProfile))) ||
+    hasReachedSearchLimit ||
     paywallOpen ||
     Boolean(
       isAuthorizedUser(user) &&
@@ -2062,15 +2071,25 @@ export default function App() {
           onSaveProfile={handleSaveRegistrationProfile}
         />
 
-        {/* User Blocked / 10-Search Limit / Management Package WhatsApp Paywall */}
+        {/* User Blocked / 50-Search Limit / Management Package WhatsApp Paywall */}
         <AccessPaywallModal
-          open={isUserBlocked || paywallOpen}
-          reason={isUserBlocked ? 'blocked' : paywallReason}
+          open={isUserBlocked || hasReachedSearchLimit || paywallOpen}
+          reason={
+            isUserBlocked
+              ? 'blocked'
+              : hasReachedSearchLimit
+                ? 'search_limit'
+                : paywallReason
+          }
           platformUser={platformUser}
           platformConfig={platformConfig}
           userEmail={user?.email || userProfile?.email || ''}
           userName={userProfile?.displayName || user?.displayName || 'Usuário'}
-          onClose={isUserBlocked ? undefined : () => setPaywallOpen(false)}
+          onClose={
+            isUserBlocked || hasReachedSearchLimit
+              ? undefined
+              : () => setPaywallOpen(false)
+          }
           onSubmitPaymentNotice={async (phone, note) => {
             if (isAuthorizedUser(user)) {
               await submitUserPaymentRequest(user.uid, phone, note);

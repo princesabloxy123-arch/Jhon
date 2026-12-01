@@ -78,7 +78,7 @@ export default async function handler(req: ReqLike, res: ResLike) {
       universeSpeed: Number(rawCfg.universeSpeed) || 1.0,
       holoDensity: Number(rawCfg.holoDensity) || 1.0,
       autoOrbit: Boolean(rawCfg.autoOrbit),
-      maxFreeSearches: Math.max(1, Number(rawCfg.maxFreeSearches) || 10),
+      maxFreeSearches: Math.max(1, Number(rawCfg.maxFreeSearches) || 50),
       adminWhatsapp: String(rawCfg.adminWhatsapp || '96 98115-3517').slice(0, 40),
       adminOwnerName: String(rawCfg.adminOwnerName || 'Raimundo Netto').slice(
         0,

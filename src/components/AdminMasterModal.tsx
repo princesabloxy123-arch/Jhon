@@ -1662,7 +1662,7 @@ export function AdminMasterModal({
                             ...c,
                             maxFreeSearches: Math.max(
                               1,
-                              Number(e.target.value) || 10,
+                              Number(e.target.value) || 50,
                             ),
                           }))
                         }

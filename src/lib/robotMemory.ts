@@ -44,7 +44,7 @@ export const DEFAULT_PLATFORM_CONFIG: PlatformConfig = {
   universeSpeed: 1.0,
   holoDensity: 1.0,
   autoOrbit: false,
-  maxFreeSearches: 10,
+  maxFreeSearches: 50,
   adminWhatsapp: '96 98115-3517',
   adminOwnerName: 'Raimundo Netto',
   pixKey: '330.048.558.44',
@@ -776,7 +776,10 @@ export function subscribePlatformConfig(
         universeSpeed: Number(data.universeSpeed) || 1.0,
         holoDensity: Number(data.holoDensity) || 1.0,
         autoOrbit: Boolean(data.autoOrbit),
-        maxFreeSearches: Math.max(1, Number(data.maxFreeSearches) || 10),
+        maxFreeSearches:
+          !data.maxFreeSearches || Number(data.maxFreeSearches) === 10
+            ? 50
+            : Math.max(1, Number(data.maxFreeSearches)),
         adminWhatsapp: String(data.adminWhatsapp || '96 98115-3517').slice(0, 40),
         adminOwnerName: String(data.adminOwnerName || 'Raimundo Netto').slice(
           0,
@@ -809,7 +812,7 @@ export async function savePlatformConfigToDb(
     universeSpeed: Math.min(3, Math.max(0.2, Number(cfg.universeSpeed) || 1)),
     holoDensity: Math.min(2.5, Math.max(0.2, Number(cfg.holoDensity) || 1)),
     autoOrbit: Boolean(cfg.autoOrbit),
-    maxFreeSearches: Math.max(1, Math.min(1000, Math.round(cfg.maxFreeSearches) || 10)),
+    maxFreeSearches: Math.max(1, Math.min(1000, Math.round(cfg.maxFreeSearches) || 50)),
     adminWhatsapp: cfg.adminWhatsapp.trim().slice(0, 40) || '96 98115-3517',
     adminOwnerName: cfg.adminOwnerName.trim().slice(0, 80) || 'Raimundo Netto',
     pixKey: cfg.pixKey.trim().slice(0, 80) || '330.048.558.44',
@@ -827,7 +830,7 @@ export async function savePlatformConfigToDb(
   }
 }
 
-// --- Platform Users (Search Limit 10, Blocking, Package Unlock, Generated Codes) ---
+// --- Platform Users (Search Limit 50, Blocking, Package Unlock, Generated Codes) ---
 
 function mapPlatformUser(id: string, data: Record<string, unknown>): PlatformUser {
   const createdTs = data.createdAt as Timestamp | null | undefined;

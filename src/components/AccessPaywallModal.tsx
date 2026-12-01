@@ -175,11 +175,13 @@ export function AccessPaywallModal({
             <div>
               <h2 className="text-base font-semibold text-white">
                 {reason === 'search_limit'
-                  ? `Limite de ${platformConfig.maxFreeSearches} Pesquisas Atingido`
+                  ? `Limite de ${platformConfig.maxFreeSearches} Pesquisas Atingido — Acesso Bloqueado`
                   : 'Pacote de Bancos & Gerenciamento Completo'}
               </h2>
               <p className="text-xs text-slate-400 mt-0.5">
-                Libere pesquisas ilimitadas e todas as opções de gerenciamento e bancos do sistema.
+                {reason === 'search_limit'
+                  ? `Você atingiu o limite de ${platformConfig.maxFreeSearches} pesquisas gratuitas. Realize o pagamento via PIX para liberar pesquisas ilimitadas e todo o sistema.`
+                  : 'Libere pesquisas ilimitadas e todas as opções de gerenciamento e bancos do sistema.'}
               </p>
             </div>
           </div>
