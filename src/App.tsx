@@ -30,14 +30,15 @@ import {
 import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
 import { AuthRegistrationModal } from './components/AuthRegistrationModal';
+import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { HologramCanvas } from './components/HologramCanvas';
 import { OfflineIndicator } from './components/OfflineIndicator';
-import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
 import {
   loadSiteLocalFallback,
   saveSiteLocalFallback,
 } from './data/siteTemplates';
+import { usePWAInstall } from './hooks/usePWAInstall';
 import {
   useRobotVoice,
   type SpeechCaptureMeta,
@@ -190,6 +191,7 @@ export default function App() {
   >('package_locked');
   const [apiRouterStatus, setApiRouterStatus] =
     useState<ApiRouterStatus | null>(null);
+  const pwaInstall = usePWAInstall();
 
   useEffect(() => {
     try {
@@ -729,7 +731,7 @@ export default function App() {
           } else {
             setCitySearch(data.citySearchResult);
             setActiveTab('preview');
-            setPreviewSubMode('photos');
+            setPreviewSubMode(data.action === 'open_gps' ? 'gps' : 'photos');
             setWorkspaceOpen(true);
             handledTab = true;
           }
@@ -1616,10 +1618,21 @@ export default function App() {
             audioLevelRef={audioLevelRef}
           />
 
-          {/* In-App PWA Install Button (Top Left, hidden when standalone/installed) */}
-          <div className="absolute top-4 left-4 z-20">
-            <PWAInstallButton />
-          </div>
+          {/* Floating Interactive 20s Smart Tips (App Options + World & Internet) */}
+          <FloatingSmartTips
+            robotName={platformConfig.robotName}
+            hidden={Boolean(modalBlockingMainMic || workspaceOpen)}
+            onTriggerPrompt={(prompt) => {
+              void processUserPrompt(prompt);
+            }}
+            onOpenTab={(tab, subMode) => {
+              setActiveTab(tab);
+              if (subMode) {
+                setPreviewSubMode(subMode);
+              }
+              setWorkspaceOpen(true);
+            }}
+          />
 
           {/* Main Screen Administrator Button (Raimundo Netto) */}
           <button
@@ -2007,6 +2020,7 @@ export default function App() {
             setPaywallOpen(true);
           }}
           apiRouterStatus={apiRouterStatus}
+          pwaInstall={pwaInstall}
         />
 
         {/* Mandatory Google Sign-In & Firebase User Registration Modal */}

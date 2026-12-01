@@ -714,7 +714,7 @@ export async function deleteAssistantTaskFromDb(
 // --- Server-Side Passcode Verification (Bank Lock & Raimundo Netto Admin) ---
 
 export async function verifyPasscodeOnServer(
-  scope: 'bank' | 'admin',
+  scope: 'bank' | 'admin' | 'pwa_install',
   passcode: string,
 ): Promise<{ ok: boolean; token?: string; error?: string }> {
   const res = await fetch('/api/access/verify', {

@@ -224,6 +224,11 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
         required: false,
       },
       {
+        name: 'GPS_API_TOKEN',
+        description: 'Token exclusivo da API de busca por GPS (opcional: também aceita GPS_API_KEY, GOOGLE_GPS_API_KEY e GPS_API_URL)',
+        required: false,
+      },
+      {
         name: 'GOOGLE_MAPS_API_KEY',
         description: 'Chave do Google Maps Platform (GPS ao vivo e fotos de cidades)',
         required: true,
@@ -231,6 +236,11 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
       {
         name: 'JHON_BANK_PASSCODE',
         description: 'Senha do servidor para desbloquear o Banco Jhon',
+        required: false,
+      },
+      {
+        name: 'PWA_INSTALL_PASSCODE',
+        description: 'Senha exclusiva no painel para usuários cadastrados instalarem o app PWA',
         required: false,
       },
       {

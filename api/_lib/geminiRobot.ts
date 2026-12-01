@@ -212,14 +212,14 @@ const openStudioTabDeclaration: FunctionDeclaration = {
 const searchCityPhotosAndGpsDeclaration: FunctionDeclaration = {
   name: 'search_city_photos_and_gps',
   description:
-    'Busca fotos reais e coordenadas de GPS no Google Maps / Google Imagens de Lugares para qualquer cidade, ponto turístico ou endereço pedido pelo usuário e exibe na aba Preview.',
+    'Busca fotos reais e coordenadas de GPS no Google Maps / Google Imagens de Lugares SOMENTE quando o usuário pedir explicitamente fotos de uma cidade, ponto turístico ou endereço específico.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       cityQuery: {
         type: Type.STRING,
         description:
-          'Nome da cidade, ponto turístico ou local para buscar fotos reais e mapa GPS (ex: "Curitiba, Paraná", "Cristo Redentor Rio de Janeiro", "Paris").',
+          'Nome exato da cidade, ponto turístico ou endereço explicitamente solicitado pelo usuário (nunca invente uma cidade).',
       },
     },
     required: ['cityQuery'],
@@ -252,8 +252,8 @@ Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, ge
 Regras essenciais de comportamento, atenção e velocidade:
 1. OBSERVE E ENTENDA TUDO O QUE FOI FALADO COM ATENÇÃO: antes de responder, considere toda a fala completa do usuário, incluindo detalhes, nomes, números, datas e múltiplas solicitações feitas na mesma frase. Não ignore partes do pedido.
 2. Para respostas faladas e conversas normais, seja claro, direto e natural: responda em 1 a 3 frases objetivas fáceis de ouvir em voz alta (sem ler código HTML ou símbolos técnicos), cobrindo tudo o que a pessoa pediu.
-3. SEMPRE que o usuário pedir fotos de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de Curitiba", "quero ver fotos de..."), chame search_city_photos_and_gps com cityQuery preenchido.
-4. Se o usuário pedir para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
+3. SOMENTE quando o usuário PEDIR EXPLICITAMENTE fotos ou imagens de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de [cidade]", "quero ver fotos de [lugar]"), chame search_city_photos_and_gps usando exatamente o lugar falado pelo usuário. NUNCA invente uma cidade e NUNCA busque fotos se o usuário não pediu.
+4. Somente se o usuário pedir para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
 5. SEMPRE que o usuário pedir para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou visualizar qualquer projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal), aplicando TODOS os detalhes pedidos pela pessoa.
 6. Se o usuário pedir para ver modelos de sites ou opções de gerenciamento (PDV, ponto, folha), chame open_templates_tab.
 7. Se o usuário pedir para editar foto ou vídeo, chame open_studio_tab.
@@ -758,8 +758,8 @@ export async function runRobotMindStream(
         {
           text: `[Responda sempre em Português do Brasil]
 Ouça o áudio completo abaixo com máxima atenção.
-- Se houver apenas silêncio ou ruído sem fala humana, responda exatamente: [SILENCIO]
-- Caso contrário, comece sua resposta textual na primeira linha com [[PERGUNTA: transcrição exata em português do que foi falado]] e logo abaixo dê sua resposta ou execute a ferramenta solicitada o mais rápido possível.`,
+- Se houver apenas silêncio, ruído ambiente, clique, respiração ou som sem fala humana clara em português, responda exatamente: [SILENCIO] (sem executar nenhuma ferramenta).
+- Caso contrário, comece sua resposta textual na primeira linha com [[PERGUNTA: transcrição exata em português do que foi falado]] e logo abaixo dê sua resposta ou execute somente a ferramenta que o usuário realmente pediu.`,
         },
       ],
     });
@@ -1040,7 +1040,19 @@ Ouça o áudio completo abaixo com máxima atenção.
   let action: ThinkResult['action'] = null;
   let replyText = cleanedStreamedReply.replace(/\[SILENCIO\]/g, '').trim();
 
-  if (collectedCalls.length > 0) {
+  const normalizedUserIntent = finalUserText
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const hasRealUserRequest =
+    Boolean(finalUserText) &&
+    finalUserText !== 'Comando de voz' &&
+    !finalUserText.includes('[SILENCIO]') &&
+    (!params.audioBase64 ||
+      Boolean(capturedTranscript?.trim()) ||
+      Boolean(effectiveMessage));
+
+  if (collectedCalls.length > 0 && hasRealUserRequest) {
     for (const call of collectedCalls) {
       const args = (call.args ?? {}) as Record<string, unknown>;
       if (call.name === 'open_workspace_preview') {
@@ -1077,20 +1089,60 @@ Ouça o áudio completo abaixo com máxima atenção.
       } else if (call.name === 'open_studio_tab') {
         action = 'open_studio';
       } else if (call.name === 'open_gps_tab') {
-        action = 'open_gps';
+        if (/\b(gps|mapa|localizac|onde estou|onde fica|coordenad|rota|enderec)\b/i.test(normalizedUserIntent)) {
+          const gpsPlaceMatch = finalUserText.match(
+            /(?:gps\s+(?:de|da|do|em|para)|localiza[çc][ãa]o\s+(?:de|da|do|em)|onde\s+fica|coordenadas\s+(?:de|da|do)|endere[çc]o\s+(?:de|da|do))\s+([a-zA-ZÀ-ÿ0-9\s,.-]{2,120})/i,
+          );
+          if (gpsPlaceMatch?.[1]?.trim()) {
+            try {
+              citySearchResult = await searchCityPhotosAndPlace(
+                gpsPlaceMatch[1].trim(),
+                params.userLocation,
+              );
+            } catch {
+              // Ignore lookup failure, still open GPS tab
+            }
+          }
+          action = 'open_gps';
+        }
       } else if (call.name === 'search_city_photos_and_gps') {
-        const cityQuery = String(args.cityQuery ?? finalUserText).slice(0, 180);
-        try {
-          citySearchResult = await searchCityPhotosAndPlace(
-            cityQuery,
-            params.userLocation,
+        const cityQuery = String(args.cityQuery ?? '').trim().slice(0, 180);
+        const normalizedCityTokens = cityQuery
+          .toLowerCase()
+          .normalize('NFD')
+          .replace(/[\u0300-\u036f]/g, '')
+          .split(/[^a-z0-9]+/)
+          .filter((t) => t.length >= 3);
+        const userAskedForPhotosOrGps =
+          /\b(foto|fotos|imagem|imagens|gps|mapa|coordenad|localizac|onde fica|enderec|cidade|lugar|turistic)\b/i.test(
+            normalizedUserIntent,
           );
-          action = 'open_photos';
-        } catch (err) {
-          console.warn(
-            'City photo search error:',
-            err instanceof Error ? err.message : err,
-          );
+        const userMentionedPlace =
+          normalizedCityTokens.length > 0 &&
+          normalizedCityTokens.some((token) => normalizedUserIntent.includes(token));
+
+        if (cityQuery && userAskedForPhotosOrGps && userMentionedPlace) {
+          try {
+            citySearchResult = await searchCityPhotosAndPlace(
+              cityQuery,
+              params.userLocation,
+            );
+            const askedSpecificallyPhotos = /\b(foto|fotos|imagem|imagens)\b/i.test(
+              normalizedUserIntent,
+            );
+            const askedSpecificallyGps = /\b(gps|mapa|coordenad|localizac|onde fica|enderec)\b/i.test(
+              normalizedUserIntent,
+            );
+            action =
+              askedSpecificallyGps && !askedSpecificallyPhotos
+                ? 'open_gps'
+                : 'open_photos';
+          } catch (err) {
+            console.warn(
+              'City photo search error:',
+              err instanceof Error ? err.message : err,
+            );
+          }
         }
       }
     }

@@ -59,6 +59,10 @@ import {
   verifyBankPassword,
   verifyPasscodeOnServer,
 } from '../lib/robotMemory';
+import {
+  PWAInstallButton,
+  type PWAInstallState,
+} from './PWAInstallButton';
 import type {
   AdminConfig,
   ApiRouterStatus,
@@ -141,6 +145,7 @@ interface WorkspaceDrawerProps {
   onConsumeSearch: () => Promise<boolean>;
   onOpenPaywall: (reason: 'search_limit' | 'package_locked') => void;
   apiRouterStatus: ApiRouterStatus | null;
+  pwaInstall: PWAInstallState;
 }
 
 const DEFAULT_ADMIN_CFG: AdminConfig = {
@@ -200,6 +205,7 @@ export function WorkspaceDrawer({
   onConsumeSearch,
   onOpenPaywall,
   apiRouterStatus,
+  pwaInstall,
 }: WorkspaceDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
@@ -584,6 +590,12 @@ export function WorkspaceDrawer({
               <span>Nova aba</span>
             </a>
           )}
+
+          <PWAInstallButton
+            pwaInstall={pwaInstall}
+            isRegistered={Boolean(user && user.emailVerified && userProfile)}
+            variant="header"
+          />
 
           {user && (
             <button
@@ -1786,6 +1798,11 @@ export function WorkspaceDrawer({
         {/* JHON MEMORY & BACKUP TAB (PASSWORD LOCKED: SERVER PASSCODE OR PERSONAL PIN) */}
         {activeTab === 'memory' && (
           <div className="space-y-5">
+            <PWAInstallButton
+              pwaInstall={pwaInstall}
+              isRegistered={Boolean(user && user.emailVerified && userProfile)}
+              variant="panel-card"
+            />
             {changingPin && bankUnlocked ? (
               <form
                 onSubmit={async (e) => {

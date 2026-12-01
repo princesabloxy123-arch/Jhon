@@ -218,7 +218,7 @@ export function GpsMapPreview({
             type="text"
             value={searchDraft}
             onChange={(e) => setSearchDraft(e.target.value)}
-            placeholder="Buscar cidade ou ponto turístico no Google (ex: Curitiba, Rio de Janeiro)..."
+            placeholder="Buscar endereço, cidade, CEP ou coordenadas GPS..."
             className="w-full h-9 pl-9 pr-3 rounded-lg bg-[#050811] border border-white/12 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
           />
         </div>
@@ -228,7 +228,7 @@ export function GpsMapPreview({
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-medium text-white transition-colors"
         >
           <Camera className="w-3.5 h-3.5" />
-          <span>{searching ? 'Buscando...' : 'Buscar Fotos & GPS'}</span>
+          <span>{searching ? 'Buscando...' : 'Buscar GPS & Fotos'}</span>
         </button>
         <button
           type="button"
@@ -355,8 +355,21 @@ export function GpsMapPreview({
           </APIProvider>
         </div>
       ) : (
-        <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 p-4 text-xs text-amber-200">
-          Chave do Google Maps ainda não carregada no servidor. Reinicie ou verifique a configuração.
+        <div className="rounded-xl overflow-hidden border border-sky-400/25 bg-[#050811] w-full h-[350px] min-h-[340px] relative">
+          {(() => {
+            const center = focusTarget || DEFAULT_CENTER;
+            const d = focusTarget ? 0.04 : 6.0;
+            const bbox = `${(center.lng - d).toFixed(5)},${(center.lat - d).toFixed(5)},${(center.lng + d).toFixed(5)},${(center.lat + d).toFixed(5)}`;
+            const osmSrc = `https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik&marker=${center.lat.toFixed(5)}%2C${center.lng.toFixed(5)}`;
+            return (
+              <iframe
+                title="Mapa GPS Jhon"
+                src={osmSrc}
+                className="w-full h-full border-0"
+                loading="lazy"
+              />
+            );
+          })()}
         </div>
       )}
 

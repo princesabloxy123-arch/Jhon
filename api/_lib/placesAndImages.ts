@@ -17,21 +17,165 @@ export interface CitySearchResult {
   quotaExceeded?: boolean;
 }
 
+export function getDedicatedGpsApiToken(): string {
+  return (
+    process.env.GPS_API_TOKEN ||
+    process.env.GPS_API_KEY ||
+    process.env.GOOGLE_GPS_API_KEY ||
+    process.env.VITE_GPS_API_KEY ||
+    ''
+  ).trim();
+}
+
 export function getGoogleMapsApiKey(): string {
   return (
     process.env.GOOGLE_MAPS_API_KEY ||
     process.env.VITE_GOOGLE_MAPS_API_KEY ||
-    ''
+    getDedicatedGpsApiToken()
   ).trim();
+}
+
+function parseDirectGpsCoordinates(
+  raw: string,
+): { lat: number; lng: number } | null {
+  const match = raw
+    .trim()
+    .match(/^(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)$/);
+  if (!match) return null;
+  const lat = Number(match[1]);
+  const lng = Number(match[2]);
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    lat < -90 ||
+    lat > 90 ||
+    lng < -180 ||
+    lng > 180
+  ) {
+    return null;
+  }
+  return { lat, lng };
+}
+
+async function searchViaOpenStreetMapGps(
+  query: string,
+): Promise<CitySearchResult | null> {
+  try {
+    const url = `https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=3&accept-language=pt-BR&q=${encodeURIComponent(
+      query.trim().slice(0, 200),
+    )}`;
+    const res = await fetch(url, {
+      headers: {
+        'User-Agent': 'JhonHologramAI/1.0 (GPS Search)',
+      },
+    });
+    if (!res.ok) return null;
+    const rows = (await res.json()) as Array<{
+      display_name?: string;
+      name?: string;
+      lat?: string;
+      lon?: string;
+    }>;
+    const primary = rows[0];
+    if (!primary || !primary.lat || !primary.lon) return null;
+    const lat = Number(primary.lat);
+    const lng = Number(primary.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      query,
+      placeName: primary.name || query,
+      formattedAddress: primary.display_name || '',
+      location: { lat, lng },
+      googleMapsUri: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+      photos: [],
+    };
+  } catch {
+    return null;
+  }
 }
 
 export async function searchCityPhotosAndPlace(
   query: string,
   userLatLng?: { lat: number; lng: number },
 ): Promise<CitySearchResult> {
+  const directCoords = parseDirectGpsCoordinates(query);
+  if (directCoords) {
+    return {
+      query,
+      placeName: `Coordenadas GPS (${directCoords.lat.toFixed(5)}, ${directCoords.lng.toFixed(5)})`,
+      formattedAddress: `Latitude ${directCoords.lat.toFixed(5)}, Longitude ${directCoords.lng.toFixed(5)}`,
+      location: directCoords,
+      googleMapsUri: `https://www.google.com/maps/search/?api=1&query=${directCoords.lat},${directCoords.lng}`,
+      photos: [],
+    };
+  }
+
+  // Optional dedicated external GPS API URL + Token (if configured on Vercel)
+  const customGpsUrl = process.env.GPS_API_URL?.trim();
+  const dedicatedGpsToken = getDedicatedGpsApiToken();
+  if (customGpsUrl && dedicatedGpsToken) {
+    try {
+      const gpsRes = await fetch(customGpsUrl, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${dedicatedGpsToken}`,
+          'x-api-key': dedicatedGpsToken,
+        },
+        body: JSON.stringify({
+          query: query.trim().slice(0, 200),
+          lat: userLatLng?.lat,
+          lng: userLatLng?.lng,
+          language: 'pt-BR',
+        }),
+      });
+      if (gpsRes.ok) {
+        const gpsJson = (await gpsRes.json()) as {
+          placeName?: string;
+          formattedAddress?: string;
+          lat?: number;
+          lng?: number;
+          location?: { lat?: number; lng?: number };
+          googleMapsUri?: string;
+          photos?: CityPhotoItem[];
+        };
+        const rLat =
+          typeof gpsJson.location?.lat === 'number'
+            ? gpsJson.location.lat
+            : typeof gpsJson.lat === 'number'
+              ? gpsJson.lat
+              : null;
+        const rLng =
+          typeof gpsJson.location?.lng === 'number'
+            ? gpsJson.location.lng
+            : typeof gpsJson.lng === 'number'
+              ? gpsJson.lng
+              : null;
+        if (rLat !== null && rLng !== null) {
+          return {
+            query,
+            placeName: gpsJson.placeName || query,
+            formattedAddress: gpsJson.formattedAddress || '',
+            location: { lat: rLat, lng: rLng },
+            googleMapsUri:
+              gpsJson.googleMapsUri ||
+              `https://www.google.com/maps/search/?api=1&query=${rLat},${rLng}`,
+            photos: Array.isArray(gpsJson.photos) ? gpsJson.photos : [],
+          };
+        }
+      }
+    } catch {
+      // Continue to Google Places / OSM GPS fallback
+    }
+  }
+
   const apiKey = getGoogleMapsApiKey();
   if (!apiKey) {
-    throw new Error('Chave do Google Maps Platform não configurada no servidor.');
+    const osmFallback = await searchViaOpenStreetMapGps(query);
+    if (osmFallback) return osmFallback;
+    throw new Error(
+      'Chave de GPS/Google Maps não configurada e local não encontrado.',
+    );
   }
 
   const endpoint = 'https://places.googleapis.com/v1/places:searchText';
@@ -70,6 +214,8 @@ export async function searchCityPhotosAndPlace(
   });
 
   if (res.status === 429) {
+    const osmFallback = await searchViaOpenStreetMapGps(query);
+    if (osmFallback) return osmFallback;
     return {
       query,
       placeName: query,
@@ -100,6 +246,8 @@ export async function searchCityPhotosAndPlace(
   };
 
   if (!res.ok) {
+    const osmFallback = await searchViaOpenStreetMapGps(query);
+    if (osmFallback) return osmFallback;
     if (json?.error?.status === 'RESOURCE_EXHAUSTED') {
       return {
         query,
@@ -119,6 +267,8 @@ export async function searchCityPhotosAndPlace(
   const places = json.places ?? [];
   const primary = places[0];
   if (!primary) {
+    const osmFallback = await searchViaOpenStreetMapGps(query);
+    if (osmFallback) return osmFallback;
     return {
       query,
       placeName: query,

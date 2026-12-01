@@ -63,12 +63,12 @@ interface UseRobotVoiceOptions {
   ) => Promise<void>;
 }
 
-const MIN_SPEECH_START_RMS = 0.0085;
-const MIN_SPEECH_CONTINUE_RMS = 0.004;
-const BOOST_SPEECH_START_RMS = 0.0042;
-const BOOST_SPEECH_CONTINUE_RMS = 0.002;
+const MIN_SPEECH_START_RMS = 0.011;
+const MIN_SPEECH_CONTINUE_RMS = 0.005;
+const BOOST_SPEECH_START_RMS = 0.0068;
+const BOOST_SPEECH_CONTINUE_RMS = 0.003;
 const SILENCE_HANGOVER_MS = 1100;
-const MIN_UTTERANCE_MS = 380;
+const MIN_UTTERANCE_MS = 520;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -597,6 +597,7 @@ export function useRobotVoice({
       let lastSpeechAt = 0;
       let currentMimeType = preferredMime || 'audio/webm';
       let noiseFloor = 0.004;
+      let speechFrames = 0;
       let chunks: BlobPart[] = [];
 
       const beginUtterance = () => {
@@ -736,14 +737,21 @@ export function useRobotVoice({
               noiseFloor * (boosted ? 1.85 : 2.8),
             );
             if (rms > startThreshold) {
-              lastMicActivityRef.current = now;
-              beginUtterance();
-            } else if (
-              autoStandbyEnabledRef.current &&
-              now - lastMicActivityRef.current > IDLE_MIC_RELEASE_MS
-            ) {
-              stopMicPipeline('standby');
-              return;
+              speechFrames++;
+              if (speechFrames >= 3) {
+                speechFrames = 0;
+                lastMicActivityRef.current = now;
+                beginUtterance();
+              }
+            } else {
+              speechFrames = 0;
+              if (
+                autoStandbyEnabledRef.current &&
+                now - lastMicActivityRef.current > IDLE_MIC_RELEASE_MS
+              ) {
+                stopMicPipeline('standby');
+                return;
+              }
             }
           } else {
             lastMicActivityRef.current = now;

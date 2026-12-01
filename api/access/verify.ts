@@ -23,7 +23,9 @@ export default async function handler(req: ReqLike, res: ResLike) {
 
   const { scope, passcode } = req.body ?? {};
   const validScope: PasscodeScope | null =
-    scope === 'bank' || scope === 'admin' ? scope : null;
+    scope === 'bank' || scope === 'admin' || scope === 'pwa_install'
+      ? scope
+      : null;
 
   if (!validScope || typeof passcode !== 'string' || !passcode.trim()) {
     return res.status(400).json({ error: 'Dados de verificação inválidos.' });

@@ -605,10 +605,13 @@ export async function invokeCustomAiSlot(
     const links = sanitizeGroundingLinks(
       jsonData.searchSources ?? jsonData.links ?? jsonData.sources,
     );
-    const citySearchResult = extractCitySearchFromCustomResponse(
-      jsonData,
-      params.prompt,
-    );
+    const userAskedPhotos =
+      /\b(foto|fotos|imagem|imagens|cidade|tur[íi]stic|ponto tur[íi]stico)\b/i.test(
+        params.prompt,
+      );
+    const citySearchResult = userAskedPhotos
+      ? extractCitySearchFromCustomResponse(jsonData, params.prompt)
+      : null;
     const audioBase64 =
       typeof jsonData.audioBase64 === 'string' && jsonData.audioBase64.length > 0
         ? jsonData.audioBase64

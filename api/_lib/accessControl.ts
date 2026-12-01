@@ -6,7 +6,7 @@ import {
   timingSafeEqual,
 } from 'node:crypto';
 
-export type PasscodeScope = 'bank' | 'admin';
+export type PasscodeScope = 'bank' | 'admin' | 'pwa_install';
 
 const FALLBACK_BANK_SALT = '6931a179280a468a02b4c15aa2c1a476';
 const FALLBACK_BANK_HASH =
@@ -15,6 +15,10 @@ const FALLBACK_BANK_HASH =
 const FALLBACK_ADMIN_SALT = '8c0a54c6903cdba06d26709cff851d9e';
 const FALLBACK_ADMIN_HASH =
   '5548d344f1a887416562cf7e3cff7b941dc7b3115a2c81f0908adffeacaff9ac';
+
+const FALLBACK_PWA_INSTALL_SALT = '2c35ff72a8485a8ce89902e414f69f14';
+const FALLBACK_PWA_INSTALL_HASH =
+  '6f93dc3e70db488c166e6ab066efe2e55aca536b31cebfd9b43ac425af3d884e';
 
 const runtimeSessionSecret =
   process.env.SESSION_SECRET?.trim() || randomBytes(32).toString('hex');
@@ -52,6 +56,26 @@ export function verifyServerPasscode(
       return safeEqualStrings(clean, envAdmin);
     }
     return verifyScryptDigest(clean, FALLBACK_ADMIN_SALT, FALLBACK_ADMIN_HASH);
+  }
+
+  if (scope === 'pwa_install') {
+    const envPwa = process.env.PWA_INSTALL_PASSCODE?.trim();
+    if (envPwa) {
+      return safeEqualStrings(clean, envPwa);
+    }
+    if (
+      verifyScryptDigest(
+        clean,
+        FALLBACK_PWA_INSTALL_SALT,
+        FALLBACK_PWA_INSTALL_HASH,
+      )
+    ) {
+      return true;
+    }
+    if (envAdmin && safeEqualStrings(clean, envAdmin)) {
+      return true;
+    }
+    return false;
   }
 
   // Bank lock can also be unlocked by the admin passcode or the bank passcode
@@ -102,6 +126,9 @@ export function verifyScopeToken(
     }
     if (requiredScope === 'bank') {
       return parsed.scope === 'bank' || parsed.scope === 'admin';
+    }
+    if (requiredScope === 'pwa_install') {
+      return parsed.scope === 'pwa_install' || parsed.scope === 'admin';
     }
     return parsed.scope === 'admin';
   } catch {

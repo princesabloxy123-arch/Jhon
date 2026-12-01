@@ -58,6 +58,25 @@ input[type="range"].holo-slider::-moz-range-thumb {
   transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+@keyframes jhonVerticalTicker {
+  0% {
+    transform: translateY(0%);
+  }
+  100% {
+    transform: translateY(-50%);
+  }
+}
+
+.jhon-vertical-ticker {
+  animation: jhonVerticalTicker 95s linear infinite;
+  will-change: transform;
+}
+
+.jhon-vertical-ticker-wrap:hover .jhon-vertical-ticker,
+.jhon-vertical-ticker-wrap:focus-within .jhon-vertical-ticker {
+  animation-play-state: paused;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
