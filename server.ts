@@ -16,6 +16,10 @@ import {
   searchCityPhotosAndPlace,
 } from './api/_lib/placesAndImages.js';
 import {
+  resolveMediaSearch,
+  type MediaMode,
+} from './api/_lib/mediaCatalog.js';
+import {
   issueScopeToken,
   verifyScopeToken,
   verifyServerPasscode,
@@ -283,6 +287,49 @@ async function startServer() {
           ? error.message
           : 'Erro ao buscar pontos turísticos.';
       return res.status(500).json({ error: msg });
+    }
+  });
+
+  app.all('/api/media/search', async (req, res) => {
+    if (req.method !== 'POST' && req.method !== 'GET') {
+      return res.status(405).json({ error: 'Método não permitido.' });
+    }
+    try {
+      const rawMode =
+        req.method === 'GET' ? req.query.mode : req.body?.mode;
+      const mode: MediaMode =
+        rawMode === 'radio' || rawMode === 'tv' || rawMode === 'music'
+          ? rawMode
+          : 'music';
+
+      const rawQuery =
+        req.method === 'GET' ? req.query.q : req.body?.query;
+      const query =
+        typeof rawQuery === 'string' ? rawQuery.trim().slice(0, 200) : '';
+
+      const rawQueue = req.body?.orderedQueue;
+      const orderedQueue = Array.isArray(rawQueue)
+        ? rawQueue
+            .filter((item): item is string => typeof item === 'string')
+            .map((s) => s.trim().slice(0, 120))
+            .filter(Boolean)
+            .slice(0, 10)
+        : undefined;
+
+      const result = await resolveMediaSearch({
+        mode,
+        query,
+        orderedQueue,
+      });
+      return res.json(result);
+    } catch (error) {
+      console.error('Media search error:', error);
+      return res.status(500).json({
+        error:
+          error instanceof Error
+            ? error.message
+            : 'Erro ao buscar rádios, músicas ou canais de TV.',
+      });
     }
   });
 

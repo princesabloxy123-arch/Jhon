@@ -29,6 +29,13 @@ import {
   runParallelCustomSidekick,
   type CustomAiCallResult,
 } from './customAiPool.js';
+import {
+  detectMediaIntentFromText,
+  resolveMediaSearch,
+  type MediaAction,
+  type MediaCommandPayload,
+  type MediaMode,
+} from './mediaCatalog.js';
 
 export interface HistoryTurn {
   role: 'user' | 'robot';
@@ -55,6 +62,7 @@ export interface ThinkResult {
   audioBase64: string | null;
   workspaceArtifact: WorkspacePayload | null;
   citySearchResult?: CitySearchResult | null;
+  mediaCommand?: MediaCommandPayload | null;
   links: GroundingLink[];
   action:
     | 'open_workspace'
@@ -64,6 +72,7 @@ export interface ThinkResult {
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
+    | 'open_media'
     | null;
   activeRouter?: string;
   sourceMode?: RobotSourceMode;
@@ -241,12 +250,58 @@ const openGpsTabDeclaration: FunctionDeclaration = {
   },
 };
 
+const controlMediaPlayerDeclaration: FunctionDeclaration = {
+  name: 'control_media_player',
+  description:
+    'Abre e controla o Player de Música, Rádio ao Vivo e TV ao Vivo do Jhon quando o usuário pedir para ativar o som de rádio ou TV, abrir TV/rádio/música, tocar músicas ou artistas seguindo uma ordem específica, trocar de faixa/canal/estação, pausar, retomar ou fechar o player.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      mode: {
+        type: Type.STRING,
+        description:
+          'Tipo de mídia: "radio" para rádios FM/AM/estações ao vivo, "tv" para canais de TV ao vivo/notícias/televisão, ou "music" para músicas, artistas, bandas e playlists.',
+        enum: ['radio', 'music', 'tv'],
+      },
+      action: {
+        type: Type.STRING,
+        description:
+          'Ação desejada no player: "play" para abrir e tocar imediatamente, "open" para abrir o player, "pause" para pausar, "resume" para continuar, "next" para próxima faixa/canal/rádio, "previous" para anterior, "stop" para parar, "close" para fechar, "mute" para silenciar, "unmute" para ativar áudio.',
+        enum: [
+          'play',
+          'open',
+          'pause',
+          'resume',
+          'next',
+          'previous',
+          'stop',
+          'close',
+          'mute',
+          'unmute',
+        ],
+      },
+      query: {
+        type: Type.STRING,
+        description:
+          'Nome da rádio, estilo musical, cantor, música ou canal de TV principal pedido pelo usuário.',
+      },
+      orderedQueue: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description:
+          'Lista ordenada exatamente na sequência solicitada pelo usuário quando ele pedir várias músicas, artistas, estilos ou canais em ordem (ex: ["Gusttavo Lima", "Jorge e Mateus", "Alok"]).',
+      },
+    },
+    required: ['mode', 'action'],
+  },
+};
+
 const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO E INEGOCIÁVEL: PORTUGUÊS DO BRASIL (pt-BR).
 Você DEVE responder SEMPRE 100% em português brasileiro natural, claro e direto. NUNCA responda em inglês ou em qualquer outro idioma, nem misture frases em inglês — mesmo se houver termos técnicos ou palavras estrangeiras na pergunta, explique tudo em português brasileiro.
 
 Seu nome é Jhon. Você é a mente inteligente de um robô holográfico cósmico em 3D que conversa por voz em tempo real com seu criador, clientes e amigos.
 Quando perguntarem seu nome ou quem você é, responda com naturalidade que você se chama Jhon.
-Você conversa sobre qualquer assunto e é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo e pesquisa na web.
+Você conversa sobre qualquer assunto e é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo, Player de Música/Rádio/TV ao vivo e pesquisa na web.
 Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, gerenciar tarefas e redirecionar usuários.
 
 Regras essenciais de comportamento, atenção e velocidade:
@@ -259,7 +314,8 @@ Regras essenciais de comportamento, atenção e velocidade:
 7. Se o usuário pedir para editar foto ou vídeo, chame open_studio_tab.
 8. Se for comando de terminal ou script puro, use open_workspace_preview com mode = "terminal".
 9. Se for pesquisa atual no Google ou links, use googleSearch e open_workspace_preview com mode = "links".
-10. Se pedir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.`;
+10. Se pedir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.
+11. SEMPRE que o usuário pedir para ativar o som de rádio ou TV, abrir o player de TV, rádio ou música, ou pedir para tocar músicas/artistas/rádios/canais (inclusive seguindo uma ordem específica como "toca X, depois Y, depois Z"), chame control_media_player preenchendo mode, action, query e orderedQueue na ordem exata pedida.`;
 
 function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
   const r = response as {
@@ -603,6 +659,7 @@ export async function runRobotMindStream(
       audioBase64: null,
       workspaceArtifact: kbRes.workspaceArtifact,
       citySearchResult: kbRes.citySearchResult ?? null,
+      mediaCommand: kbRes.mediaCommand ?? null,
       links: kbRes.links,
       action: kbRes.action,
       activeRouter: kbRes.activeRouter,
@@ -682,6 +739,39 @@ export async function runRobotMindStream(
       action = 'open_workspace';
     }
 
+    let mediaCommand: MediaCommandPayload | null = null;
+    if (!workspaceArtifact && !customRes.citySearchResult) {
+      const intentText = resolvedTranscript || effectiveMessage || partialHint || '';
+      const inferred = detectMediaIntentFromText(intentText);
+      if (inferred) {
+        mediaCommand = {
+          mode: inferred.mode,
+          action: inferred.action,
+          query: inferred.query,
+          orderedQueue: inferred.orderedQueue,
+          autoPlay: inferred.action === 'play' || inferred.action === 'open',
+        };
+        if (inferred.action === 'play' || inferred.action === 'open') {
+          try {
+            const resolved = await resolveMediaSearch({
+              mode: inferred.mode,
+              query: inferred.query,
+              orderedQueue: inferred.orderedQueue,
+            });
+            mediaCommand = {
+              ...mediaCommand,
+              items: resolved.items,
+              providersUsed: resolved.providersUsed,
+              hasYoutubeKey: resolved.hasYoutubeKey,
+            };
+          } catch {
+            // Keep basic payload
+          }
+        }
+        action = 'open_media';
+      }
+    }
+
     if (queryPrompt && customRes.text) {
       recordLearnedQa({
         question: resolvedTranscript || queryPrompt,
@@ -700,6 +790,7 @@ export async function runRobotMindStream(
       audioBase64: customRes.audioBase64,
       workspaceArtifact,
       citySearchResult: customRes.citySearchResult,
+      mediaCommand,
       links: customRes.links,
       action,
       activeRouter: `${customRes.slot.label} · ${customRes.slot.model}`,
@@ -782,6 +873,7 @@ Ouça o áudio completo abaixo com máxima atenção.
     openStudioTabDeclaration,
     searchCityPhotosAndGpsDeclaration,
     openGpsTabDeclaration,
+    controlMediaPlayerDeclaration,
   ];
 
   // Enable Google Search only when explicitly needed on text, or keep optional for audio
@@ -933,6 +1025,46 @@ Ouça o áudio completo abaixo com máxima atenção.
       if (params.audioBase64 && resolvedTranscript) {
         onEvent?.({ type: 'transcript', text: resolvedTranscript });
       }
+      let sidekickMedia: MediaCommandPayload | null = null;
+      let sidekickAction: ThinkResult['action'] = sidekickWinner.htmlContent
+        ? 'open_workspace'
+        : sidekickWinner.citySearchResult
+          ? 'open_photos'
+          : sidekickWinner.links.length > 0
+            ? 'open_workspace'
+            : null;
+      if (!sidekickAction) {
+        const inferred = detectMediaIntentFromText(
+          resolvedTranscript || effectiveMessage || partialHint || '',
+        );
+        if (inferred) {
+          sidekickMedia = {
+            mode: inferred.mode,
+            action: inferred.action,
+            query: inferred.query,
+            orderedQueue: inferred.orderedQueue,
+            autoPlay: inferred.action === 'play' || inferred.action === 'open',
+          };
+          if (inferred.action === 'play' || inferred.action === 'open') {
+            try {
+              const resolved = await resolveMediaSearch({
+                mode: inferred.mode,
+                query: inferred.query,
+                orderedQueue: inferred.orderedQueue,
+              });
+              sidekickMedia = {
+                ...sidekickMedia,
+                items: resolved.items,
+                providersUsed: resolved.providersUsed,
+                hasYoutubeKey: resolved.hasYoutubeKey,
+              };
+            } catch {
+              // Keep basic payload
+            }
+          }
+          sidekickAction = 'open_media';
+        }
+      }
       const mindMs = Date.now() - startedAt;
       const sidekickResult: ThinkResult = {
         ...(resolvedTranscript && params.audioBase64
@@ -958,14 +1090,9 @@ Ouça o áudio completo abaixo com máxima atenção.
               }
             : null,
         citySearchResult: sidekickWinner.citySearchResult,
+        mediaCommand: sidekickMedia,
         links: sidekickWinner.links,
-        action: sidekickWinner.htmlContent
-          ? 'open_workspace'
-          : sidekickWinner.citySearchResult
-            ? 'open_photos'
-            : sidekickWinner.links.length > 0
-              ? 'open_workspace'
-              : null,
+        action: sidekickAction,
         activeRouter: `${sidekickWinner.slot.label} · ${sidekickWinner.slot.model}`,
         sourceMode: 'gemini-api',
         apiStatus: getApiRouterStatus(),
@@ -1037,6 +1164,7 @@ Ouça o áudio completo abaixo com máxima atenção.
     capturedTranscript || effectiveMessage || 'Comando de voz';
   let workspaceArtifact: WorkspacePayload | null = null;
   let citySearchResult: CitySearchResult | null = null;
+  let mediaCommand: MediaCommandPayload | null = null;
   let action: ThinkResult['action'] = null;
   let replyText = cleanedStreamedReply.replace(/\[SILENCIO\]/g, '').trim();
 
@@ -1144,7 +1272,97 @@ Ouça o áudio completo abaixo com máxima atenção.
             );
           }
         }
+      } else if (call.name === 'control_media_player') {
+        const rawMode = String(args.mode ?? 'music');
+        const mode: MediaMode =
+          rawMode === 'radio' || rawMode === 'tv' || rawMode === 'music'
+            ? rawMode
+            : 'music';
+        const rawAct = String(args.action ?? 'play');
+        const mediaAction: MediaAction =
+          rawAct === 'open' ||
+          rawAct === 'play' ||
+          rawAct === 'pause' ||
+          rawAct === 'resume' ||
+          rawAct === 'next' ||
+          rawAct === 'previous' ||
+          rawAct === 'stop' ||
+          rawAct === 'close' ||
+          rawAct === 'mute' ||
+          rawAct === 'unmute'
+            ? rawAct
+            : 'play';
+        const query =
+          typeof args.query === 'string' && args.query.trim()
+            ? args.query.trim().slice(0, 180)
+            : undefined;
+        const orderedQueue = Array.isArray(args.orderedQueue)
+          ? args.orderedQueue
+              .filter((x): x is string => typeof x === 'string')
+              .map((s) => s.trim().slice(0, 120))
+              .filter(Boolean)
+              .slice(0, 10)
+          : undefined;
+
+        mediaCommand = {
+          mode,
+          action: mediaAction,
+          query,
+          orderedQueue,
+          autoPlay: mediaAction === 'play' || mediaAction === 'open',
+        };
+        if (mediaAction === 'play' || mediaAction === 'open') {
+          try {
+            const resolved = await resolveMediaSearch({
+              mode,
+              query,
+              orderedQueue,
+            });
+            mediaCommand = {
+              ...mediaCommand,
+              items: resolved.items,
+              providersUsed: resolved.providersUsed,
+              hasYoutubeKey: resolved.hasYoutubeKey,
+            };
+          } catch {
+            // Keep basic command so player still opens
+          }
+        }
+        action = 'open_media';
       }
+    }
+  }
+
+  // Fallback media intent check if Gemini responded with text only on a direct radio/tv/music command
+  if (!mediaCommand && !workspaceArtifact && !citySearchResult && hasRealUserRequest) {
+    const inferredMedia = detectMediaIntentFromText(finalUserText);
+    if (inferredMedia) {
+      mediaCommand = {
+        mode: inferredMedia.mode,
+        action: inferredMedia.action,
+        query: inferredMedia.query,
+        orderedQueue: inferredMedia.orderedQueue,
+        autoPlay:
+          inferredMedia.action === 'play' || inferredMedia.action === 'open',
+      };
+      if (inferredMedia.action === 'play' || inferredMedia.action === 'open') {
+        try {
+          const resolved = await resolveMediaSearch({
+            mode: inferredMedia.mode,
+            query: inferredMedia.query,
+            orderedQueue: inferredMedia.orderedQueue,
+          });
+          mediaCommand = {
+            ...mediaCommand,
+            items: resolved.items,
+            providersUsed: resolved.providersUsed,
+            hasYoutubeKey: resolved.hasYoutubeKey,
+          };
+        } catch {
+          // Keep command payload
+        }
+      }
+      action = 'open_media';
     }
   }
 
@@ -1154,7 +1372,8 @@ Ouça o áudio completo abaixo com máxima atenção.
     collectedLinks.length > 0 &&
     action !== 'close_workspace' &&
     action !== 'open_photos' &&
-    action !== 'open_gps'
+    action !== 'open_gps' &&
+    action !== 'open_media'
   ) {
     workspaceArtifact = {
       title: `Pesquisa de ${effectiveName}`,
@@ -1166,25 +1385,31 @@ Ouça o áudio completo abaixo com máxima atenção.
   }
 
   if (!replyText) {
-    replyText = citySearchResult
-      ? citySearchResult.quotaExceeded
-        ? 'O limite de consultas do Google Maps foi atingido no momento.'
-        : `Encontrei ${citySearchResult.photos.length} fotos e a localização de ${citySearchResult.placeName} na aba Preview.`
-      : workspaceArtifact
-        ? workspaceArtifact.summary
-          ? workspaceArtifact.summary.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
-          : `Pronto, abri ${workspaceArtifact.title} no terminal para você.`
-        : action === 'open_gps'
-          ? 'Abri o mapa GPS ao vivo na aba Preview para você.'
-          : action === 'open_templates'
-            ? 'Abri os modelos de sites e as opções de gerenciamento para você escolher.'
-            : action === 'open_studio'
-              ? 'Abri o estúdio de edição de foto e vídeo para você.'
-              : action === 'open_memory'
-                ? 'Abri a aba de memória e backup para você.'
-                : action === 'close_workspace'
-                  ? 'Pronto, fechei o terminal para você.'
-                  : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
+    replyText = mediaCommand
+      ? mediaCommand.mode === 'tv'
+        ? 'Abri o player de TV ao vivo para você.'
+        : mediaCommand.mode === 'radio'
+          ? 'Abri o rádio ao vivo e já estou sintonizando para você.'
+          : 'Abri o player de música seguindo a ordem pedida para você.'
+      : citySearchResult
+        ? citySearchResult.quotaExceeded
+          ? 'O limite de consultas do Google Maps foi atingido no momento.'
+          : `Encontrei ${citySearchResult.photos.length} fotos e a localização de ${citySearchResult.placeName} na aba Preview.`
+        : workspaceArtifact
+          ? workspaceArtifact.summary
+            ? workspaceArtifact.summary.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
+            : `Pronto, abri ${workspaceArtifact.title} no terminal para você.`
+          : action === 'open_gps'
+            ? 'Abri o mapa GPS ao vivo na aba Preview para você.'
+            : action === 'open_templates'
+              ? 'Abri os modelos de sites e as opções de gerenciamento para você escolher.'
+              : action === 'open_studio'
+                ? 'Abri o estúdio de edição de foto e vídeo para você.'
+                : action === 'open_memory'
+                  ? 'Abri a aba de memória e backup para você.'
+                  : action === 'close_workspace'
+                    ? 'Pronto, fechei o terminal para você.'
+                    : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
   // Auto-save live Gemini research & response into Jhon's persistent backup database
@@ -1212,6 +1437,7 @@ Ouça o áudio completo abaixo com máxima atenção.
     audioBase64: null,
     workspaceArtifact,
     citySearchResult,
+    mediaCommand,
     links: collectedLinks,
     action,
     activeRouter: selectedRouter,

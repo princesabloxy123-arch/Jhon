@@ -21,9 +21,11 @@ import {
   ImagePlus,
   Mic,
   MicOff,
+  Radio,
   Settings2,
   Shield,
   Terminal,
+  Tv,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -33,6 +35,10 @@ import { AuthRegistrationModal } from './components/AuthRegistrationModal';
 import { FloatingGpsWidget } from './components/FloatingGpsWidget';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { HologramCanvas } from './components/HologramCanvas';
+import {
+  MediaRadioTvPlayer,
+  type IncomingMediaCommand,
+} from './components/MediaRadioTvPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { WorkspaceDrawer } from './components/WorkspaceDrawer';
@@ -79,6 +85,8 @@ import type {
   ConversationMessage,
   GroundingLink,
   HologramSettings,
+  MediaCommandPayload,
+  MediaMode,
   PlatformConfig,
   PlatformUser,
   PreviewSubMode,
@@ -104,6 +112,7 @@ interface ThinkApiResponse {
     links: GroundingLink[];
   } | null;
   citySearchResult?: CitySearchResult | null;
+  mediaCommand?: MediaCommandPayload | null;
   links?: GroundingLink[];
   action?:
     | 'open_workspace'
@@ -113,6 +122,7 @@ interface ThinkApiResponse {
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
+    | 'open_media'
     | null;
   activeRouter?: string;
   sourceMode?: RobotSourceMode;
@@ -193,7 +203,31 @@ export default function App() {
   >('package_locked');
   const [apiRouterStatus, setApiRouterStatus] =
     useState<ApiRouterStatus | null>(null);
+  const [mediaPlayerOpen, setMediaPlayerOpen] = useState(false);
+  const [incomingMediaCommand, setIncomingMediaCommand] =
+    useState<IncomingMediaCommand | null>(null);
+  const mediaCmdSeqRef = useRef(0);
   const pwaInstall = usePWAInstall();
+
+  const handleOpenMediaMode = useCallback((targetMode: MediaMode) => {
+    mediaCmdSeqRef.current += 1;
+    setIncomingMediaCommand({
+      seq: mediaCmdSeqRef.current,
+      payload: {
+        mode: targetMode,
+        action: 'play',
+        query:
+          targetMode === 'tv'
+            ? 'CNN Brasil'
+            : targetMode === 'radio'
+              ? 'Brasil FM'
+              : 'Top Brasil',
+        autoPlay: true,
+      },
+    });
+    setWorkspaceOpen(false);
+    setMediaPlayerOpen(true);
+  }, []);
 
   useEffect(() => {
     try {
@@ -727,6 +761,18 @@ export default function App() {
         let savedArtifact: WorkspaceArtifact | null = null;
         let handledTab = false;
 
+        if (data.mediaCommand) {
+          mediaCmdSeqRef.current += 1;
+          setIncomingMediaCommand({
+            seq: mediaCmdSeqRef.current,
+            payload: data.mediaCommand,
+          });
+          if (data.mediaCommand.action !== 'close') {
+            setMediaPlayerOpen(true);
+          }
+          handledTab = true;
+        }
+
         if (data.citySearchResult) {
           if (data.citySearchResult.quotaExceeded) {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
@@ -817,6 +863,9 @@ export default function App() {
           handledTab = true;
         } else if (data.action === 'close_workspace') {
           setWorkspaceOpen(false);
+          handledTab = true;
+        } else if (data.action === 'open_media') {
+          setMediaPlayerOpen(true);
           handledTab = true;
         }
 
@@ -1632,7 +1681,7 @@ export default function App() {
           {/* Floating Interactive 20s Smart Tips (App Options + World & Internet) */}
           <FloatingSmartTips
             robotName={platformConfig.robotName}
-            hidden={Boolean(modalBlockingMainMic || workspaceOpen)}
+            hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
             onTriggerPrompt={(prompt) => {
               void processUserPrompt(prompt);
             }}
@@ -1647,7 +1696,7 @@ export default function App() {
 
           {/* Bottom-Right Floating Footer GPS 3D Tourism Quick-Tab */}
           <FloatingGpsWidget
-            hidden={Boolean(modalBlockingMainMic || workspaceOpen)}
+            hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
             userLocation={userLocation}
             citySearch={citySearch}
             onUpdateUserLocation={setUserLocation}
@@ -1665,12 +1714,47 @@ export default function App() {
             }}
           />
 
+          {/* Floating Music, Live Radio & Live Open TV Player */}
+          <MediaRadioTvPlayer
+            open={mediaPlayerOpen}
+            onOpenChange={setMediaPlayerOpen}
+            incomingCommand={incomingMediaCommand}
+            isRobotBusySpeaking={Boolean(
+              isSpeaking || isHearingSpeech || isThinking || turnPhase === 'speaking',
+            )}
+            onBeforeSearch={consumeSearchQuota}
+          />
+
           {/* Top-Left Password-Gated PWA App Installer with Slow-Blinking Notification */}
           <PWAInstallButton
             pwaInstall={pwaInstall}
             isRegistered={Boolean(isAuthorizedUser(user) && userProfile)}
             variant="floating-top-left"
           />
+
+          {/* Top-Left Quick Access Bar for TV ao Vivo & Rádio */}
+          {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
+            <div className="fixed top-[60px] left-4 z-20 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleOpenMediaMode('tv')}
+                aria-label="Abrir TV ao Vivo"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-[#070d1c]/90 hover:bg-sky-500/25 border border-sky-400/45 text-xs font-semibold text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <Tv className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                <span>TV ao Vivo</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenMediaMode('radio')}
+                aria-label="Abrir Rádio e Música"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-[#070d1c]/90 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+              >
+                <Radio className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                <span>Rádio</span>
+              </button>
+            </div>
+          )}
 
           {/* Main Screen Administrator Button (Raimundo Netto) */}
           <button
@@ -1919,7 +2003,7 @@ export default function App() {
           />
 
           {/* Icon-only Controls at Bottom Center (zero text on main robot screen) */}
-          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-3.5">
+          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 sm:gap-3.5">
             <button
               type="button"
               onClick={handlePrimaryMicClick}
@@ -1935,7 +2019,7 @@ export default function App() {
                         ? 'Desativar microfone manualmente'
                         : 'Permitir e ativar microfone'
               }
-              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 micEnabled
                   ? micPaused || isTurnBusy || micStandby
                     ? 'bg-[#070d1c]/88 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
@@ -1948,9 +2032,9 @@ export default function App() {
               }`}
             >
               {micEnabled && !micStandby && !micPaused && !isTurnBusy ? (
-                <Mic className="w-6 h-6" aria-hidden="true" />
+                <Mic className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
               ) : (
-                <MicOff className="w-6 h-6" aria-hidden="true" />
+                <MicOff className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
               )}
             </button>
 
@@ -1963,7 +2047,7 @@ export default function App() {
                   ? 'Desativar alto-falante'
                   : 'Ativar alto-falante'
               }
-              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 speakerEnabled
                   ? isSpeaking
                     ? 'bg-sky-400/25 border-sky-300 text-white scale-105 shadow-[0_0_26px_rgba(56,189,248,0.55)]'
@@ -1972,9 +2056,9 @@ export default function App() {
               }`}
             >
               {speakerEnabled ? (
-                <Volume2 className="w-6 h-6" aria-hidden="true" />
+                <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
               ) : (
-                <VolumeX className="w-6 h-6" aria-hidden="true" />
+                <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
               )}
             </button>
 
@@ -1982,13 +2066,43 @@ export default function App() {
               type="button"
               onClick={() => mediaInputRef.current?.click()}
               aria-label="Inserir foto ou vídeo para editar"
-              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 uploadedMedia
                   ? 'bg-sky-400/20 border-sky-300 text-sky-200 shadow-[0_0_20px_rgba(56,189,248,0.35)]'
                   : 'bg-[#070d1c]/88 border-sky-400/40 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.22)]'
               }`}
             >
-              <ImagePlus className="w-6 h-6" aria-hidden="true" />
+              <ImagePlus className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenMediaMode('radio')}
+              aria-pressed={mediaPlayerOpen}
+              aria-label="Abrir Rádio e Música"
+              title="Rádio & Música"
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                mediaPlayerOpen
+                  ? 'bg-emerald-400/25 border-emerald-300 text-white shadow-[0_0_22px_rgba(16,185,129,0.45)]'
+                  : 'bg-[#070d1c]/88 border-emerald-400/40 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_18px_rgba(16,185,129,0.2)]'
+              }`}
+            >
+              <Radio className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleOpenMediaMode('tv')}
+              aria-pressed={mediaPlayerOpen}
+              aria-label="Abrir TV ao Vivo"
+              title="TV ao Vivo"
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                mediaPlayerOpen
+                  ? 'bg-sky-400/25 border-sky-300 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)]'
+                  : 'bg-[#070d1c]/88 border-sky-400/40 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.2)]'
+              }`}
+            >
+              <Tv className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
             </button>
 
             <button
@@ -1996,13 +2110,13 @@ export default function App() {
               onClick={() => setWorkspaceOpen((o) => !o)}
               aria-pressed={workspaceOpen}
               aria-label="Abrir terminal flutuante e modelos"
-              className={`w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 workspaceOpen
                   ? 'bg-sky-400/25 border-sky-300 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)]'
                   : 'bg-[#070d1c]/88 border-white/20 text-slate-300 hover:border-sky-300 hover:text-white'
               }`}
             >
-              <Terminal className="w-6 h-6" aria-hidden="true" />
+              <Terminal className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
             </button>
           </div>
         </div>
@@ -2059,6 +2173,7 @@ export default function App() {
           }}
           apiRouterStatus={apiRouterStatus}
           pwaInstall={pwaInstall}
+          onOpenMedia={handleOpenMediaMode}
         />
 
         {/* Mandatory Google Sign-In & Firebase User Registration Modal */}

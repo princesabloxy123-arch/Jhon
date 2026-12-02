@@ -36,6 +36,7 @@ import {
   Sparkles,
   Terminal,
   Trash2,
+  Tv,
   Unlock,
   Upload,
   Volume2,
@@ -70,6 +71,7 @@ import type {
   AssistantTaskCategory,
   CitySearchResult,
   ConversationMessage,
+  MediaMode,
   PlatformConfig,
   PlatformUser,
   PreviewSubMode,
@@ -146,6 +148,7 @@ interface WorkspaceDrawerProps {
   onOpenPaywall: (reason: 'search_limit' | 'package_locked') => void;
   apiRouterStatus: ApiRouterStatus | null;
   pwaInstall: PWAInstallState;
+  onOpenMedia?: (mode: MediaMode) => void;
 }
 
 const DEFAULT_ADMIN_CFG: AdminConfig = {
@@ -206,6 +209,7 @@ export function WorkspaceDrawer({
   onOpenPaywall,
   apiRouterStatus,
   pwaInstall,
+  onOpenMedia,
 }: WorkspaceDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
@@ -656,6 +660,16 @@ export function WorkspaceDrawer({
             </button>
           );
         })}
+        {onOpenMedia && (
+          <button
+            type="button"
+            onClick={() => onOpenMedia('tv')}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Tv className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>TV & Rádio</span>
+          </button>
+        )}
       </div>
 
       {/* Workspace Body */}

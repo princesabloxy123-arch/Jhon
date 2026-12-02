@@ -279,3 +279,44 @@ export interface KbCacheEntry {
   hits: number;
 }
 
+export type MediaMode = 'radio' | 'music' | 'tv';
+
+export type MediaAction =
+  | 'open'
+  | 'play'
+  | 'pause'
+  | 'resume'
+  | 'next'
+  | 'previous'
+  | 'stop'
+  | 'close'
+  | 'mute'
+  | 'unmute'
+  | 'volume_up'
+  | 'volume_down';
+
+export interface MediaItem {
+  id: string;
+  type: MediaMode;
+  title: string;
+  subtitle: string;
+  streamType: 'audio' | 'hls' | 'youtube';
+  streamUrl: string;
+  youtubeId?: string;
+  artworkUrl?: string;
+  source: string;
+  requestedStep?: string;
+  isLive?: boolean;
+}
+
+export interface MediaCommandPayload {
+  mode: MediaMode;
+  action: MediaAction;
+  query?: string;
+  orderedQueue?: string[];
+  items?: MediaItem[];
+  autoPlay?: boolean;
+  providersUsed?: string[];
+  hasYoutubeKey?: boolean;
+}
+

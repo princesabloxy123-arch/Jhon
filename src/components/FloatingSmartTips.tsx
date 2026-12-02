@@ -128,6 +128,26 @@ const SMART_TIPS: SmartFloatingTip[] = [
     prompt:
       'Pesquise uma receita rápida, prática e saudável para preparar em menos de 15 minutos.',
   },
+  {
+    id: 'tip-media-radio-tv',
+    category: 'opcoes',
+    badge: 'Opção do App',
+    title: 'Ative som de Rádio FM ou TV ao Vivo por voz',
+    description:
+      'Peça "abre a TV", "ativa o som de rádio" ou "toca música na ordem" que o player inicia na hora.',
+    actionLabel: 'Ligar Rádio/TV',
+    prompt: 'Jhon, ativa o som de rádio ao vivo para mim.',
+  },
+  {
+    id: 'tip-media-ordered-music',
+    category: 'opcoes',
+    badge: 'Interatividade',
+    title: 'Toque músicas na ordem exata que você pedir',
+    description:
+      'Diga vários cantores ou estilos em sequência (ex: Sertanejo, depois Pagode, depois Alok).',
+    actionLabel: 'Tocar sequência',
+    prompt: 'Toca música seguindo esta ordem: Sertanejo, depois Pagode e depois Alok.',
+  },
 ];
 
 interface FloatingSmartTipsProps {

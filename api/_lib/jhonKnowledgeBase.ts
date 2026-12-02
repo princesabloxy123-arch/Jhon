@@ -11,6 +11,11 @@ import {
   resetAllPoolCooldowns,
   type ApiNodeSummary,
 } from './customAiPool.js';
+import {
+  detectMediaIntentFromText,
+  resolveMediaSearch,
+  type MediaCommandPayload,
+} from './mediaCatalog.js';
 
 export type RobotSourceMode = 'gemini-api' | 'backup-kb';
 
@@ -33,6 +38,7 @@ export interface LearnedQaEntry {
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
+    | 'open_media'
     | null;
   links?: KbLink[];
   category: string;
@@ -51,6 +57,7 @@ export interface BackupKbQueryResult {
     links: KbLink[];
   } | null;
   citySearchResult?: CitySearchResult | null;
+  mediaCommand?: MediaCommandPayload | null;
   links: KbLink[];
   action:
     | 'open_workspace'
@@ -60,6 +67,7 @@ export interface BackupKbQueryResult {
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
+    | 'open_media'
     | null;
   activeRouter: string;
   matchedCategory: string;
@@ -865,6 +873,67 @@ export async function queryJhonBackupKb(params: {
     } catch {
       // Fallback to standard KB lookup if Places fails
     }
+  }
+
+  // 1b. Live Radio / Music / TV Player commands
+  const mediaIntent = detectMediaIntentFromText(rawQuery);
+  if (mediaIntent) {
+    let mediaCommand: MediaCommandPayload = {
+      mode: mediaIntent.mode,
+      action: mediaIntent.action,
+      query: mediaIntent.query,
+      orderedQueue: mediaIntent.orderedQueue,
+      autoPlay: mediaIntent.action === 'play' || mediaIntent.action === 'open',
+    };
+    if (mediaIntent.action === 'play' || mediaIntent.action === 'open') {
+      try {
+        const resolved = await resolveMediaSearch({
+          mode: mediaIntent.mode,
+          query: mediaIntent.query,
+          orderedQueue: mediaIntent.orderedQueue,
+        });
+        mediaCommand = {
+          ...mediaCommand,
+          items: resolved.items,
+          providersUsed: resolved.providersUsed,
+          hasYoutubeKey: resolved.hasYoutubeKey,
+        };
+      } catch {
+        // Return command payload so client can still open player
+      }
+    }
+    const modeLabel =
+      mediaIntent.mode === 'tv'
+        ? 'TV ao Vivo'
+        : mediaIntent.mode === 'radio'
+          ? 'Rádio ao Vivo'
+          : 'Player de Música';
+    const orderInfo =
+      mediaIntent.orderedQueue && mediaIntent.orderedQueue.length > 1
+        ? ` na ordem solicitada (${mediaIntent.orderedQueue.join(', ')})`
+        : mediaIntent.query
+          ? ` buscando "${mediaIntent.query}"`
+          : '';
+    const replyText =
+      mediaIntent.action === 'pause'
+        ? `Pausei o ${modeLabel} para você.`
+        : mediaIntent.action === 'stop' || mediaIntent.action === 'close'
+          ? `Fechei o ${modeLabel}.`
+          : mediaIntent.action === 'next'
+            ? `Avançando para a próxima opção no ${modeLabel}.`
+            : mediaIntent.action === 'previous'
+              ? `Voltando para a opção anterior no ${modeLabel}.`
+              : `Abri o ${modeLabel}${orderInfo} e já estou tocando para você!`;
+
+    return {
+      replyText,
+      workspaceArtifact: null,
+      mediaCommand,
+      links: [],
+      action: 'open_media',
+      activeRouter: 'backup-kb-media',
+      matchedCategory: 'Rádio, Música & TV',
+    };
   }
 
   // 2. Quick math / Brasília date & time
