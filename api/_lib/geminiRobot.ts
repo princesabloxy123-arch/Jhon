@@ -253,14 +253,14 @@ const openGpsTabDeclaration: FunctionDeclaration = {
 const controlMediaPlayerDeclaration: FunctionDeclaration = {
   name: 'control_media_player',
   description:
-    'Abre e controla o Player de Música, Rádio ao Vivo e TV ao Vivo do Jhon quando o usuário pedir para ativar o som de rádio ou TV, abrir TV/rádio/música, tocar músicas ou artistas seguindo uma ordem específica, trocar de faixa/canal/estação, pausar, retomar ou fechar o player.',
+    'Abre e controla o Player de Música, Rádio ao Vivo e TV ao Vivo (incluindo busca de vídeos no YouTube e canal TV Gospel YouTube) do Jhon quando o usuário pedir para ativar o som de rádio ou TV, buscar vídeos no YouTube, abrir canal gospel, abrir TV/rádio/música, tocar músicas ou artistas seguindo uma ordem específica, trocar de faixa/canal/estação, pausar, retomar ou fechar o player.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       mode: {
         type: Type.STRING,
         description:
-          'Tipo de mídia: "radio" para rádios FM/AM/estações ao vivo, "tv" para canais de TV ao vivo/notícias/televisão, ou "music" para músicas, artistas, bandas e playlists.',
+          'Tipo de mídia: "tv" para canais de TV ao vivo, TV Gospel YouTube e buscas de vídeos no YouTube; "radio" para rádios FM/AM/estações ao vivo; ou "music" para músicas, artistas, bandas e playlists.',
         enum: ['radio', 'music', 'tv'],
       },
       action: {
@@ -283,13 +283,13 @@ const controlMediaPlayerDeclaration: FunctionDeclaration = {
       query: {
         type: Type.STRING,
         description:
-          'Nome da rádio, estilo musical, cantor, música ou canal de TV principal pedido pelo usuário.',
+          'Nome da rádio, estilo musical, cantor, música, canal de TV ou busca de vídeo no YouTube. Se o usuário pedir vídeo ou busca no YouTube, inclua "youtube " na frente do assunto (ex: "youtube louvor gospel", "youtube Aline Barros").',
       },
       orderedQueue: {
         type: Type.ARRAY,
         items: { type: Type.STRING },
         description:
-          'Lista ordenada exatamente na sequência solicitada pelo usuário quando ele pedir várias músicas, artistas, estilos ou canais em ordem (ex: ["Gusttavo Lima", "Jorge e Mateus", "Alok"]).',
+          'Lista ordenada exatamente na sequência solicitada pelo usuário quando ele pedir várias músicas, artistas, estilos, vídeos ou canais em ordem (ex: ["Gusttavo Lima", "Jorge e Mateus", "Alok"]).',
       },
     },
     required: ['mode', 'action'],
@@ -304,18 +304,19 @@ Quando perguntarem seu nome ou quem você é, responda com naturalidade que voc�
 Você conversa sobre qualquer assunto e é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo, Player de Música/Rádio/TV ao vivo e pesquisa na web.
 Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, gerenciar tarefas e redirecionar usuários.
 
-Regras essenciais de comportamento, atenção e velocidade:
+Regras essenciais de comportamento, atenção, obediência e velocidade:
+0. REGRA DE OURO — SÓ ABRA ALGUMA COISA SE O USUÁRIO PEDIR EXPLICITAMENTE: Enquanto o usuário NÃO der uma ordem clara para abrir, tocar, buscar vídeo/TV/rádio/música, criar um site/sistema ou mostrar uma aba/GPS/fotos, VOCÊ ESTÁ PROIBIDO de abrir qualquer tela, painel, player, aba lateral ou ferramenta por conta própria. Se a pessoa só estiver conversando, cumprimentando, tirando dúvidas ou dando orientações, APENAS responda por texto/voz e NÃO chame nenhuma ferramenta de abertura de tela.
 1. OBSERVE E ENTENDA TUDO O QUE FOI FALADO COM ATENÇÃO: antes de responder, considere toda a fala completa do usuário, incluindo detalhes, nomes, números, datas e múltiplas solicitações feitas na mesma frase. Não ignore partes do pedido.
 2. Para respostas faladas e conversas normais, seja claro, direto e natural: responda em 1 a 3 frases objetivas fáceis de ouvir em voz alta (sem ler código HTML ou símbolos técnicos), cobrindo tudo o que a pessoa pediu.
 3. SOMENTE quando o usuário PEDIR EXPLICITAMENTE fotos ou imagens de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de [cidade]", "quero ver fotos de [lugar]"), chame search_city_photos_and_gps usando exatamente o lugar falado pelo usuário. NUNCA invente uma cidade e NUNCA busque fotos se o usuário não pediu.
-4. Somente se o usuário pedir para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
-5. SEMPRE que o usuário pedir para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou visualizar qualquer projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal), aplicando TODOS os detalhes pedidos pela pessoa.
-6. Se o usuário pedir para ver modelos de sites ou opções de gerenciamento (PDV, ponto, folha), chame open_templates_tab.
-7. Se o usuário pedir para editar foto ou vídeo, chame open_studio_tab.
-8. Se for comando de terminal ou script puro, use open_workspace_preview com mode = "terminal".
-9. Se for pesquisa atual no Google ou links, use googleSearch e open_workspace_preview com mode = "links".
-10. Se pedir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.
-11. SEMPRE que o usuário pedir para ativar o som de rádio ou TV, abrir o player de TV, rádio ou música, ou pedir para tocar músicas/artistas/rádios/canais (inclusive seguindo uma ordem específica como "toca X, depois Y, depois Z"), chame control_media_player preenchendo mode, action, query e orderedQueue na ordem exata pedida.`;
+4. Somente se o usuário pedir explicitamente para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
+5. SOMENTE quando o usuário pedir explicitamente para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou abrir um projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal).
+6. Somente se o usuário pedir explicitamente para abrir ou ver modelos de sites ou opções de gerenciamento, chame open_templates_tab.
+7. Somente se o usuário pedir explicitamente para abrir o estúdio ou editar foto/vídeo, chame open_studio_tab.
+8. Somente se pedir comando de terminal ou script explícito na tela, use open_workspace_preview com mode = "terminal".
+9. Para perguntas normais na internet (clima, placar, notícias, dúvidas), use googleSearch para responder por voz/texto SEM abrir a aba lateral — só chame open_workspace_preview com mode = "links" se o usuário pedir para abrir links/painel de pesquisa na tela.
+10. Somente se pedir explicitamente para abrir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.
+11. SOMENTE quando o usuário pedir explicitamente para ativar o som de rádio ou TV, abrir o player de TV, rádio ou música, buscar/assistir vídeos no YouTube ("busca no YouTube...", "abre no YouTube...", "canal de música gospel no YouTube"), ou pedir para tocar músicas/artistas/rádios/canais, chame control_media_player preenchendo mode, action, query e orderedQueue na ordem exata pedida.`;
 
 function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
   const r = response as {
@@ -717,6 +718,14 @@ export async function runRobotMindStream(
 
     let workspaceArtifact: WorkspacePayload | null = null;
     let action: ThinkResult['action'] = null;
+    const rawIntentCheck = (resolvedTranscript || effectiveMessage || partialHint || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    const explicitLinksOrder =
+      /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+        rawIntentCheck,
+      );
     if (customRes.htmlContent) {
       workspaceArtifact = {
         title: `Projeto ${effectiveName}`,
@@ -729,7 +738,7 @@ export async function runRobotMindStream(
       action = 'open_workspace';
     } else if (customRes.citySearchResult) {
       action = 'open_photos';
-    } else if (customRes.links.length > 0) {
+    } else if (customRes.links.length > 0 && explicitLinksOrder) {
       workspaceArtifact = {
         title: `Pesquisa Multi-API • ${effectiveName}`,
         mode: 'links',
@@ -1026,11 +1035,19 @@ Ouça o áudio completo abaixo com máxima atenção.
         onEvent?.({ type: 'transcript', text: resolvedTranscript });
       }
       let sidekickMedia: MediaCommandPayload | null = null;
+      const sidekickIntentNorm = (resolvedTranscript || effectiveMessage || partialHint || '')
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+      const sidekickLinksOrdered =
+        /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+          sidekickIntentNorm,
+        );
       let sidekickAction: ThinkResult['action'] = sidekickWinner.htmlContent
         ? 'open_workspace'
         : sidekickWinner.citySearchResult
           ? 'open_photos'
-          : sidekickWinner.links.length > 0
+          : sidekickWinner.links.length > 0 && sidekickLinksOrdered
             ? 'open_workspace'
             : null;
       if (!sidekickAction) {
@@ -1081,7 +1098,7 @@ Ouça o áudio completo abaixo com máxima atenção.
               summary: sidekickWinner.text,
               links: sidekickWinner.links,
             }
-          : sidekickWinner.links.length > 0
+          : sidekickWinner.links.length > 0 && sidekickLinksOrdered
             ? {
                 title: `Pesquisa Multi-API • ${effectiveName}`,
                 mode: 'links',
@@ -1180,10 +1197,22 @@ Ouça o áudio completo abaixo com máxima atenção.
       Boolean(capturedTranscript?.trim()) ||
       Boolean(effectiveMessage));
 
+  const isProhibitingOpen =
+    /\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|nao quero que abra|so responde|so fala)\b/.test(
+      normalizedUserIntent,
+    );
+  const hasExplicitUiOrderVerb =
+    /\b(abre|abrir|abra|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver|mostra|mostrar|mostre|toca|tocar|toque|liga|ligar|ligue|ativa|ativar|ative|coloca|colocar|coloque|bota|botar|bote|poe|por|sintoniza|sintonizar|sintonize|quero ouvir|quero assistir|quero ver|assistir|busca|buscar|busque|procura|procurar|procure|pesquisa|pesquisar|pesquise|edita|editar|ver|fecha|fechar|feche|pausa|pausar|para|parar|desliga|desligar|proxima|proximo|anterior|muta|silencia)\b/.test(
+      normalizedUserIntent,
+    );
+  const canExecuteUiOpen =
+    hasRealUserRequest && !isProhibitingOpen && hasExplicitUiOrderVerb;
+
   if (collectedCalls.length > 0 && hasRealUserRequest) {
     for (const call of collectedCalls) {
       const args = (call.args ?? {}) as Record<string, unknown>;
       if (call.name === 'open_workspace_preview') {
+        if (!canExecuteUiOpen) continue;
         const rawMode = String(args.mode ?? 'document');
         const mode: WorkspacePayload['mode'] =
           rawMode === 'preview' ||
@@ -1211,13 +1240,21 @@ Ouça o áudio completo abaixo com máxima atenção.
       } else if (call.name === 'close_workspace_preview') {
         action = 'close_workspace';
       } else if (call.name === 'open_memory_tab') {
+        if (!canExecuteUiOpen) continue;
         action = 'open_memory';
       } else if (call.name === 'open_templates_tab') {
+        if (!canExecuteUiOpen) continue;
         action = 'open_templates';
       } else if (call.name === 'open_studio_tab') {
+        if (!canExecuteUiOpen) continue;
         action = 'open_studio';
       } else if (call.name === 'open_gps_tab') {
-        if (/\b(gps|mapa|localizac|onde estou|onde fica|coordenad|rota|enderec)\b/i.test(normalizedUserIntent)) {
+        if (
+          canExecuteUiOpen &&
+          /\b(gps|mapa|localizac|onde estou|onde fica|coordenad|rota|enderec)\b/i.test(
+            normalizedUserIntent,
+          )
+        ) {
           const gpsPlaceMatch = finalUserText.match(
             /(?:gps\s+(?:de|da|do|em|para)|localiza[çc][ãa]o\s+(?:de|da|do|em)|onde\s+fica|coordenadas\s+(?:de|da|do)|endere[çc]o\s+(?:de|da|do))\s+([a-zA-ZÀ-ÿ0-9\s,.-]{2,120})/i,
           );
@@ -1234,6 +1271,7 @@ Ouça o áudio completo abaixo com máxima atenção.
           action = 'open_gps';
         }
       } else if (call.name === 'search_city_photos_and_gps') {
+        if (!canExecuteUiOpen) continue;
         const cityQuery = String(args.cityQuery ?? '').trim().slice(0, 180);
         const normalizedCityTokens = cityQuery
           .toLowerCase()
@@ -1292,6 +1330,9 @@ Ouça o áudio completo abaixo com máxima atenção.
           rawAct === 'unmute'
             ? rawAct
             : 'play';
+        if ((mediaAction === 'play' || mediaAction === 'open') && !canExecuteUiOpen) {
+          continue;
+        }
         const query =
           typeof args.query === 'string' && args.query.trim()
             ? args.query.trim().slice(0, 180)
@@ -1366,10 +1407,20 @@ Ouça o áudio completo abaixo com máxima atenção.
     }
   }
 
+  const mainUserNorm = finalUserText
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const mainExplicitLinksOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+      mainUserNorm,
+    );
+
   if (workspaceArtifact) {
     workspaceArtifact.links = collectedLinks;
   } else if (
     collectedLinks.length > 0 &&
+    mainExplicitLinksOrder &&
     action !== 'close_workspace' &&
     action !== 'open_photos' &&
     action !== 'open_gps' &&

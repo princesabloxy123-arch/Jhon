@@ -311,7 +311,7 @@ const CURATED_CORE_QA: CuratedQa[] = [
   },
   {
     id: 'core_gps',
-    patterns: [/\b(abrir|abre|mostra|ver|ir para|onde estou).*\b(gps|mapa|localizacao)\b/i, /^\s*gps\s*$/i],
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|ver|ir para|onde estou)\b.*\b(gps|mapa|localizacao)\b/i],
     keywords: ['gps', 'mapa', 'localizacao', 'coordenadas', 'onde'],
     answer:
       'Pronto! Abri o mapa GPS ao vivo na aba Preview para você acompanhar sua localização e explorar endereços.',
@@ -320,7 +320,7 @@ const CURATED_CORE_QA: CuratedQa[] = [
   },
   {
     id: 'core_templates',
-    patterns: [/\b(modelos|templates|opcoes|catalogo|10 mil|11 mil)\b/i],
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|ver)\b.*\b(modelos|templates|catalogo)\b/i],
     keywords: ['modelos', 'templates', 'opcoes', 'gerenciamento', 'catalogo'],
     answer:
       'Abri o catálogo com modelos prontos de sites e mais de 11 mil combinações gerenciais de PDV, fechamento de horário, ponto eletrônico, estoque e folha de pagamento para você escolher e publicar na hora.',
@@ -329,7 +329,7 @@ const CURATED_CORE_QA: CuratedQa[] = [
   },
   {
     id: 'core_studio',
-    patterns: [/\b(estudio|editar foto|editar video|editor de foto|editor de video|imagem|filtro)\b/i],
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar)\b.*\b(estudio|editor de foto|editor de video)\b/i, /\b(editar foto|editar video)\b/i],
     keywords: ['estudio', 'foto', 'video', 'editar', 'imagem', 'filtro'],
     answer:
       'Abri o Estúdio Editor de Foto e Vídeo para você ajustar brilho, contraste, saturação, textos e efeitos na sua mídia.',
@@ -338,7 +338,7 @@ const CURATED_CORE_QA: CuratedQa[] = [
   },
   {
     id: 'core_memory',
-    patterns: [/\b(memoria|historico|backup|banco do jhon|banco de dados|conversas salvas|100 mil)\b/i],
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|ver)\b.*\b(memoria|historico|backup|banco do jhon|conversas salvas)\b/i],
     keywords: ['memoria', 'historico', 'backup', 'banco', 'conversas', 'pesquisas'],
     answer:
       'Abri a aba Banco Jhon e Memória! Lá você acessa o histórico de conversas, criações salvas, backup JSON e o banco de 105.600 perguntas e respostas offline.',
@@ -983,13 +983,21 @@ export async function queryJhonBackupKb(params: {
       bestLearned = { entry, score };
     }
   }
+  const hasExplicitActionOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|toca|tocar|toque|liga|ligar|ligue|ativa|ativar|ative|coloca|colocar|coloque|bota|botar|bote|fecha|fechar|feche)\b/i.test(
+      norm,
+    ) &&
+    !/\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|so com minha ordem)\b/i.test(
+      norm,
+    );
+
   if (bestLearned) {
     bestLearned.entry.hits += 1;
     return {
       replyText: bestLearned.entry.answer,
       workspaceArtifact: null,
       links: bestLearned.entry.links ?? [],
-      action: bestLearned.entry.action ?? null,
+      action: hasExplicitActionOrder ? (bestLearned.entry.action ?? null) : null,
       activeRouter: 'backup-kb-learned',
       matchedCategory: bestLearned.entry.category,
     };
@@ -1009,9 +1017,15 @@ export async function queryJhonBackupKb(params: {
     }
   }
 
-  // 6. Check if user is asking to CREATE / BUILD a site or management system
+  // 6. Check if user EXPLICITLY ordered to CREATE / BUILD a site or management system
   const wantsBuild =
-    /\b(crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|abrir|site|sistema|pdv|folha|ponto|loja|painel|dashboard|app|aplicativo)\b/i.test(
+    /\b(crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver)\b/i.test(
+      norm,
+    ) &&
+    /\b(site|sistema|pdv|folha|ponto|loja|painel|dashboard|app|aplicativo|pagina|calculadora)\b/i.test(
+      norm,
+    ) &&
+    !/\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|so responde)\b/i.test(
       norm,
     );
 
@@ -1125,7 +1139,7 @@ export async function queryJhonBackupKb(params: {
       replyText: bestCurated.item.answer.replace(/Jhon/g, robotName),
       workspaceArtifact: null,
       links: [],
-      action: bestCurated.item.action ?? null,
+      action: null,
       activeRouter: 'backup-kb-core',
       matchedCategory: bestCurated.item.category,
     };

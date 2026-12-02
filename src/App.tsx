@@ -204,6 +204,7 @@ export default function App() {
   const [apiRouterStatus, setApiRouterStatus] =
     useState<ApiRouterStatus | null>(null);
   const [mediaPlayerOpen, setMediaPlayerOpen] = useState(false);
+  const [mediaPlayerMinimized, setMediaPlayerMinimized] = useState(false);
   const [incomingMediaCommand, setIncomingMediaCommand] =
     useState<IncomingMediaCommand | null>(null);
   const mediaCmdSeqRef = useRef(0);
@@ -1676,6 +1677,9 @@ export default function App() {
             presetVersion={0}
             activityState={activityState}
             audioLevelRef={audioLevelRef}
+            paused={Boolean(
+              (mediaPlayerOpen && !mediaPlayerMinimized) || workspaceOpen,
+            )}
           />
 
           {/* Floating Interactive 20s Smart Tips (App Options + World & Internet) */}
@@ -1718,6 +1722,7 @@ export default function App() {
           <MediaRadioTvPlayer
             open={mediaPlayerOpen}
             onOpenChange={setMediaPlayerOpen}
+            onMinimizedChange={setMediaPlayerMinimized}
             incomingCommand={incomingMediaCommand}
             isRobotBusySpeaking={Boolean(
               isSpeaking || isHearingSpeech || isThinking || turnPhase === 'speaking',

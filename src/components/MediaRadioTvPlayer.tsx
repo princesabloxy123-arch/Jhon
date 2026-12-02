@@ -40,6 +40,7 @@ export interface IncomingMediaCommand {
 interface MediaRadioTvPlayerProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onMinimizedChange?: (minimized: boolean) => void;
   incomingCommand: IncomingMediaCommand | null;
   isRobotBusySpeaking: boolean;
   onBeforeSearch?: () => Promise<boolean>;
@@ -64,11 +65,12 @@ const MODE_PRESETS: Record<MediaMode, Array<{ label: string; query: string }>> =
   ],
   tv: [
     { label: 'TV Aberta BR', query: 'TV Aberta' },
+    { label: 'Gospel YouTube', query: 'youtube musica gospel ao vivo' },
+    { label: 'YouTube Vídeos', query: 'youtube brasil' },
     { label: 'CNN Brasil', query: 'CNN Brasil' },
     { label: 'Notícias', query: 'noticias' },
     { label: 'Filmes', query: 'filmes' },
     { label: 'Educação & Cultura', query: 'cultura' },
-    { label: 'Música & Shows', query: 'musica' },
   ],
 };
 
@@ -99,6 +101,7 @@ function formatSeconds(sec: number): string {
 export function MediaRadioTvPlayer({
   open,
   onOpenChange,
+  onMinimizedChange,
   incomingCommand,
   isRobotBusySpeaking,
   onBeforeSearch,
@@ -110,6 +113,7 @@ export function MediaRadioTvPlayer({
   const [currentIndex, setCurrentIndex] = useState(0);
   const [orderedSteps, setOrderedSteps] = useState<string[]>([]);
   const [isPlaying, setIsPlaying] = useState(false);
+  const [isBuffering, setIsBuffering] = useState(false);
   const [pendingDeferredPlay, setPendingDeferredPlay] = useState(false);
   const [loading, setLoading] = useState(false);
   const [searchDraft, setSearchDraft] = useState('');
@@ -127,6 +131,10 @@ export function MediaRadioTvPlayer({
   const hlsRef = useRef<Hls | null>(null);
   const lastHandledCmdSeqRef = useRef<number>(0);
   const consecutiveErrorSkipsRef = useRef<number>(0);
+  const radioReconnectAttemptsRef = useRef<number>(0);
+  const stallTimerRef = useRef<number | null>(null);
+  const effectiveVolumeRef = useRef<number>(0.85);
+  const mutedRef = useRef<boolean>(false);
   const hasInitialLoadedRef = useRef<Record<MediaMode, boolean>>({
     radio: false,
     music: false,
@@ -135,7 +143,20 @@ export function MediaRadioTvPlayer({
 
   const currentItem = queue[currentIndex] ?? null;
 
+  useEffect(() => {
+    onMinimizedChange?.(minimized);
+  }, [minimized, onMinimizedChange]);
+
+  const clearStallTimer = useCallback(() => {
+    if (stallTimerRef.current !== null) {
+      window.clearTimeout(stallTimerRef.current);
+      stallTimerRef.current = null;
+    }
+  }, []);
+
   const stopAllPlaybackElements = useCallback(() => {
+    clearStallTimer();
+    setIsBuffering(false);
     if (hlsRef.current) {
       try {
         hlsRef.current.destroy();
@@ -162,7 +183,7 @@ export function MediaRadioTvPlayer({
         // Ignore cleanup error
       }
     }
-  }, []);
+  }, [clearStallTimer]);
 
   const fetchMediaQueue = useCallback(
     async (params: {
@@ -403,6 +424,8 @@ export function MediaRadioTvPlayer({
   }, [muted, autoDuckOnSpeech, isRobotBusySpeaking, volume]);
 
   useEffect(() => {
+    effectiveVolumeRef.current = effectiveVolume;
+    mutedRef.current = muted;
     if (audioRef.current) {
       audioRef.current.volume = effectiveVolume;
       audioRef.current.muted = muted;
@@ -415,9 +438,11 @@ export function MediaRadioTvPlayer({
 
   const handleTrackErrorAndSkip = useCallback(
     (reason: string) => {
-      if (queue.length > 1 && consecutiveErrorSkipsRef.current < 3) {
+      clearStallTimer();
+      setIsBuffering(false);
+      if (queue.length > 1 && consecutiveErrorSkipsRef.current < 4) {
         consecutiveErrorSkipsRef.current += 1;
-        setStatusNotice(`${reason} Pulando para a próxima opção...`);
+        setStatusNotice(`${reason} Sintonizando próxima opção...`);
         setCurrentIndex((prev) => (prev + 1) % queue.length);
       } else {
         setIsPlaying(false);
@@ -426,19 +451,27 @@ export function MediaRadioTvPlayer({
         );
       }
     },
-    [queue.length],
+    [queue.length, clearStallTimer],
   );
 
-  // Sync HTML5 <audio> and <video> (with hls.js) when currentItem or isPlaying changes
+  const handleTrackErrorAndSkipRef = useRef(handleTrackErrorAndSkip);
+  useEffect(() => {
+    handleTrackErrorAndSkipRef.current = handleTrackErrorAndSkip;
+  }, [handleTrackErrorAndSkip]);
+
+  // Sync HTML5 <audio> and <video> (with tuned hls.js) ONLY when active item or play/pause changes
   useEffect(() => {
     const item = currentItem;
+    clearStallTimer();
+    radioReconnectAttemptsRef.current = 0;
+
     if (!item) {
       stopAllPlaybackElements();
       return;
     }
 
     if (item.streamType === 'youtube') {
-      // YouTube plays inside iframe; clear HTML audio/hls
+      setIsBuffering(false);
       if (hlsRef.current) {
         try {
           hlsRef.current.destroy();
@@ -454,13 +487,23 @@ export function MediaRadioTvPlayer({
       return;
     }
 
+    const isAudioHls = item.streamType === 'hls' && item.type === 'radio';
+
     if (item.streamType === 'hls') {
-      if (audioRef.current) {
+      const targetMediaEl: HTMLMediaElement | null = isAudioHls
+        ? audioRef.current
+        : videoRef.current;
+
+      if (!isAudioHls && audioRef.current) {
         audioRef.current.pause();
         audioRef.current.removeAttribute('src');
       }
-      const videoEl = videoRef.current;
-      if (!videoEl) return;
+      if (isAudioHls && videoRef.current) {
+        videoRef.current.pause();
+        videoRef.current.removeAttribute('src');
+      }
+
+      if (!targetMediaEl) return;
 
       if (hlsRef.current) {
         try {
@@ -472,42 +515,97 @@ export function MediaRadioTvPlayer({
       }
 
       if (!isPlaying) {
-        videoEl.pause();
+        setIsBuffering(false);
+        targetMediaEl.pause();
         return;
       }
 
+      setIsBuffering(true);
+
       if (Hls.isSupported()) {
+        // Lightweight ABR config: starts fast at lowest level, adapts up smoothly, prevents stutter & RAM bloat
         const hls = new Hls({
           enableWorker: true,
-          lowLatencyMode: true,
+          lowLatencyMode: false,
+          startLevel: 0,
+          capLevelToPlayerSize: true,
+          capLevelOnFPSDrop: true,
+          maxBufferLength: 16,
+          maxMaxBufferLength: 32,
+          backBufferLength: 10,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 8,
+          maxBufferHole: 0.6,
+          fragLoadingMaxRetry: 4,
+          fragLoadingRetryDelay: 700,
+          manifestLoadingMaxRetry: 3,
+          levelLoadingMaxRetry: 3,
         });
         hlsRef.current = hls;
+        let networkRecoveries = 0;
+        let mediaRecoveries = 0;
+
         hls.loadSource(item.streamUrl);
-        hls.attachMedia(videoEl);
+        hls.attachMedia(targetMediaEl);
         hls.on(Hls.Events.MANIFEST_PARSED, () => {
           consecutiveErrorSkipsRef.current = 0;
-          videoEl.volume = effectiveVolume;
-          videoEl.muted = muted;
-          void videoEl.play().catch(() => {
-            setStatusNotice('Toque em Play para liberar o áudio da TV no navegador.');
+          targetMediaEl.volume = effectiveVolumeRef.current;
+          targetMediaEl.muted = mutedRef.current;
+          void targetMediaEl.play().catch(() => {
+            setIsBuffering(false);
+            setStatusNotice('Toque em Play para liberar o áudio no navegador.');
             setIsPlaying(false);
           });
         });
-        hls.on(Hls.Events.ERROR, (_ev, data) => {
-          if (data.fatal) {
-            hls.destroy();
-            hlsRef.current = null;
-            handleTrackErrorAndSkip(`Canal "${item.title}" indisponível no momento.`);
-          }
+
+        hls.on(Hls.Events.FRAG_BUFFERED, () => {
+          setIsBuffering(false);
         });
-      } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-        videoEl.src = item.streamUrl;
-        videoEl.volume = effectiveVolume;
-        videoEl.muted = muted;
-        void videoEl.play().catch(() => {
+
+        hls.on(Hls.Events.ERROR, (_ev, data) => {
+          if (!data.fatal) return;
+
+          const detailsStr = String(data.details || '');
+          const isCodecIncompatible =
+            detailsStr.includes('Codec') ||
+            detailsStr.includes('manifestIncompatibleCodecsError') ||
+            detailsStr.includes('bufferAddCodecError');
+
+          if (!isCodecIncompatible && data.type === Hls.ErrorTypes.NETWORK_ERROR && networkRecoveries < 2) {
+            networkRecoveries += 1;
+            setIsBuffering(true);
+            hls.startLoad();
+            return;
+          }
+          if (!isCodecIncompatible && data.type === Hls.ErrorTypes.MEDIA_ERROR && mediaRecoveries < 2) {
+            mediaRecoveries += 1;
+            setIsBuffering(true);
+            hls.recoverMediaError();
+            return;
+          }
+
+          try {
+            hls.destroy();
+          } catch {
+            // Ignore
+          }
+          hlsRef.current = null;
+          handleTrackErrorAndSkipRef.current(
+            isCodecIncompatible
+              ? `Canal "${item.title}" usa codec incompatível neste navegador.`
+              : `Sinal de "${item.title}" instável no momento.`,
+          );
+        });
+      } else if (targetMediaEl.canPlayType('application/vnd.apple.mpegurl')) {
+        targetMediaEl.src = item.streamUrl;
+        targetMediaEl.volume = effectiveVolumeRef.current;
+        targetMediaEl.muted = mutedRef.current;
+        void targetMediaEl.play().catch(() => {
+          setIsBuffering(false);
           setIsPlaying(false);
         });
       } else {
+        setIsBuffering(false);
         setStatusNotice('Seu navegador não suporta reprodução HLS.');
       }
 
@@ -539,24 +637,28 @@ export function MediaRadioTvPlayer({
       audioEl.src = item.streamUrl;
       setAudioProgress({ current: 0, duration: 0 });
     }
-    audioEl.volume = effectiveVolume;
-    audioEl.muted = muted;
+    audioEl.volume = effectiveVolumeRef.current;
+    audioEl.muted = mutedRef.current;
 
     if (isPlaying) {
+      setIsBuffering(true);
       void audioEl.play().catch(() => {
+        setIsBuffering(false);
         setStatusNotice('Toque em Play para iniciar o áudio no navegador.');
         setIsPlaying(false);
       });
     } else {
+      setIsBuffering(false);
       audioEl.pause();
     }
   }, [
-    currentItem,
+    currentItem?.id,
+    currentItem?.streamUrl,
+    currentItem?.streamType,
+    currentItem?.type,
     isPlaying,
-    effectiveVolume,
-    muted,
+    clearStallTimer,
     stopAllPlaybackElements,
-    handleTrackErrorAndSkip,
   ]);
 
   // Cleanup on unmount
@@ -640,15 +742,50 @@ export function MediaRadioTvPlayer({
     });
   };
 
+  const scheduleRadioStallRecovery = useCallback(() => {
+    if (!isPlaying || !currentItem || currentItem.streamType !== 'audio') return;
+    setIsBuffering(true);
+    clearStallTimer();
+    stallTimerRef.current = window.setTimeout(() => {
+      const audioEl = audioRef.current;
+      if (!audioEl || !isPlaying || !currentItem) return;
+      if (radioReconnectAttemptsRef.current < 1) {
+        radioReconnectAttemptsRef.current += 1;
+        setStatusNotice(`Reconectando sinal de "${currentItem.title}"...`);
+        try {
+          audioEl.load();
+          void audioEl.play().catch(() => {
+            handleTrackErrorAndSkipRef.current(`Sinal de "${currentItem.title}" caiu.`);
+          });
+        } catch {
+          handleTrackErrorAndSkipRef.current(`Sinal de "${currentItem.title}" caiu.`);
+        }
+      } else {
+        handleTrackErrorAndSkipRef.current(
+          `Estação "${currentItem.title}" ficou instável.`,
+        );
+      }
+    }, 4500);
+  }, [isPlaying, currentItem, clearStallTimer]);
+
   // Persistent hidden audio element so playback stays alive across minimized/expanded toggles
   const persistentAudioEl = (
     <audio
       ref={audioRef}
-      preload="none"
+      preload="auto"
+      onCanPlay={() => {
+        clearStallTimer();
+        setIsBuffering(false);
+      }}
       onPlaying={() => {
+        clearStallTimer();
+        setIsBuffering(false);
         consecutiveErrorSkipsRef.current = 0;
+        radioReconnectAttemptsRef.current = 0;
         setStatusNotice(null);
       }}
+      onWaiting={scheduleRadioStallRecovery}
+      onStalled={scheduleRadioStallRecovery}
       onTimeUpdate={(e) => {
         const el = e.currentTarget;
         setAudioProgress({
@@ -657,6 +794,7 @@ export function MediaRadioTvPlayer({
         });
       }}
       onEnded={() => {
+        clearStallTimer();
         if (queue.length > 1) {
           setCurrentIndex((prev) => (prev + 1) % queue.length);
           setIsPlaying(true);
@@ -665,9 +803,10 @@ export function MediaRadioTvPlayer({
         }
       }}
       onError={() => {
+        clearStallTimer();
         if (isPlaying && currentItem?.streamType === 'audio') {
-          handleTrackErrorAndSkip(
-            `Não foi possível reproduzir "${currentItem.title}".`,
+          handleTrackErrorAndSkipRef.current(
+            `Não foi possível sintonizar "${currentItem.title}".`,
           );
         }
       }}
@@ -776,14 +915,16 @@ export function MediaRadioTvPlayer({
     : 'fixed inset-x-3 top-14 bottom-24 sm:inset-auto sm:top-16 sm:left-1/2 sm:-translate-x-1/2 sm:w-[680px] sm:max-w-[calc(100vw-2rem)] sm:max-h-[calc(100vh-8.5rem)] z-30';
 
   const isVideoItem =
-    currentItem?.streamType === 'hls' || currentItem?.streamType === 'youtube';
+    currentItem?.type === 'tv' ||
+    currentItem?.streamType === 'youtube' ||
+    (currentItem?.streamType === 'hls' && currentItem?.type !== 'radio');
 
   return (
     <>
       {persistentAudioEl}
       <aside
         aria-label="Player de Música, Rádio e TV ao Vivo"
-        className={`${containerSizeClass} flex flex-col rounded-2xl bg-[#060c1a]/97 border border-sky-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.88)] backdrop-blur-xl overflow-hidden text-left`}
+        className={`${containerSizeClass} flex flex-col rounded-2xl bg-[#060c1a]/98 border border-sky-400/35 shadow-[0_24px_80px_rgba(0,0,0,0.88)] overflow-hidden text-left`}
       >
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#040814]">
@@ -918,7 +1059,7 @@ export function MediaRadioTvPlayer({
                   mode === 'radio'
                     ? 'Buscar rádio FM/AM ou estilo (ex: Jovem Pan, sertanejo)...'
                     : mode === 'tv'
-                      ? 'Buscar canal de TV ao vivo (ex: CNN Brasil, filmes, cultura)...'
+                      ? 'Buscar canal de TV ou vídeo no YouTube (ex: Gospel YouTube, louvor, filmes)...'
                       : 'Música, artista ou sequência separada por vírgula (ex: Gusttavo Lima, Alok)...'
                 }
                 className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#03060f] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
@@ -963,14 +1104,14 @@ export function MediaRadioTvPlayer({
                 Fontes & APIs do Player (Pronto sem precisar pagar nada)
               </p>
               <p className="text-slate-300 leading-relaxed">
-                Rádios ao Vivo (Radio Browser), Músicas (iTunes BR & Audius) e Canais de TV Aberta (IPTV-org & EBC) funcionam automaticamente sem token.
+                Rádios ao Vivo (Radio Browser), Músicas (iTunes BR & Audius), TV Aberta e Busca no YouTube funcionam automaticamente sem token.
               </p>
               <p className="text-slate-300 leading-relaxed">
-                YouTube ao Vivo & Clipes Completos:{' '}
+                YouTube Data API v3:{' '}
                 <span className="font-semibold text-sky-300">
                   {hasYoutubeKey
                     ? 'Ativo via YOUTUBE_API_KEY na Vercel'
-                    : 'Opcional — adicione YOUTUBE_API_KEY na Vercel para buscar vídeos e canais completos no YouTube'}
+                    : 'Busca nativa do YouTube ativa na TV — opcionalmente adicione YOUTUBE_API_KEY na Vercel para cota oficial extra'}
                 </span>
                 .
               </p>
@@ -997,18 +1138,29 @@ export function MediaRadioTvPlayer({
                     title={currentItem.title}
                     src={`https://www.youtube.com/embed/${currentItem.youtubeId}?autoplay=${
                       isPlaying ? '1' : '0'
-                    }&rel=0`}
+                    }&rel=0&playsinline=1&modestbranding=1`}
                     allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
                     allowFullScreen
                     className="w-full h-full border-0"
                   />
                 ) : (
-                  <video
-                    ref={videoRef}
-                    playsInline
-                    controls
-                    className="w-full h-full object-contain bg-black"
-                  />
+                  <>
+                    <video
+                      ref={videoRef}
+                      playsInline
+                      preload="auto"
+                      controls
+                      onWaiting={() => setIsBuffering(true)}
+                      onPlaying={() => setIsBuffering(false)}
+                      onCanPlay={() => setIsBuffering(false)}
+                      className="w-full h-full object-contain bg-black"
+                    />
+                    {isPlaying && isBuffering && (
+                      <div className="pointer-events-none absolute top-2.5 right-2.5 rounded-lg bg-black/75 border border-sky-400/40 px-2.5 py-1 text-[11px] font-medium text-sky-200">
+                        Carregando sinal leve...
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
 
@@ -1050,9 +1202,11 @@ export function MediaRadioTvPlayer({
                   {pendingDeferredPlay
                     ? 'Aguardando Jhon concluir a fala...'
                     : isPlaying
-                      ? currentItem?.isLive
-                        ? 'Transmitindo ao vivo'
-                        : 'Reproduzindo na sequência'
+                      ? isBuffering
+                        ? 'Sintonizando sinal estável...'
+                        : currentItem?.isLive
+                          ? 'Transmitindo ao vivo · Sintonia estável'
+                          : 'Reproduzindo na sequência'
                       : 'Pausado'}
                   {currentItem?.requestedStep
                     ? ` · ${currentItem.requestedStep}`

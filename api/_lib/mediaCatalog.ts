@@ -47,6 +47,17 @@ const RADIO_BROWSER_MIRRORS = [
 
 const CURATED_RADIOS: Array<MediaItem & { tags: string[] }> = [
   {
+    id: 'radio-cur-104fm',
+    type: 'radio',
+    title: 'Rádio 104 FM',
+    subtitle: 'Brasil · Hits, Pop & Sertanejo',
+    streamType: 'audio',
+    streamUrl: 'https://cast4.audiostream.com.br:2651/mp3',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['104', 'fm', 'brasil', 'pop', 'sertanejo', 'hits', 'radio', 'musica'],
+  },
+  {
     id: 'radio-cur-jovempan',
     type: 'radio',
     title: 'Rádio Jovem Pan 100.9 FM',
@@ -56,6 +67,61 @@ const CURATED_RADIOS: Array<MediaItem & { tags: string[] }> = [
     source: 'Rádio Ao Vivo',
     isLive: true,
     tags: ['jovem pan', 'pop', 'hits', 'brasil', 'fm', 'radio', 'musica'],
+  },
+  {
+    id: 'radio-cur-sertaneja',
+    type: 'radio',
+    title: 'Sertaneja 106.7 FM',
+    subtitle: 'Brasil · Sertanejo Universitário & Modão',
+    streamType: 'audio',
+    streamUrl: 'https://sc4s.cdn.upx.com:8067/stream',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['sertanejo', 'sertaneja', 'modao', 'caipira', 'brasil', 'fm'],
+  },
+  {
+    id: 'radio-cur-flashback',
+    type: 'radio',
+    title: 'Rádio Studio Flashback',
+    subtitle: 'Brasil · Clássicos Internacionais & Nacionais',
+    streamType: 'audio',
+    streamUrl: 'https://stream-163.zeno.fm/6gv76f1xruquv?zs=SvdWy-tsTtCXPZ9IZC0ASA',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['flashback', 'antigas', 'anos 80', 'anos 90', 'pop', 'classicos'],
+  },
+  {
+    id: 'radio-cur-80hits',
+    type: 'radio',
+    title: '80 Hits Brasil',
+    subtitle: 'Brasil · Anos 80, Flashback & Rock',
+    streamType: 'audio',
+    streamUrl: 'https://stm5.painelcast.com:7662/stream',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['flashback', '80', 'anos 80', 'rock', 'classicos', 'antigas'],
+  },
+  {
+    id: 'radio-cur-classicrock',
+    type: 'radio',
+    title: 'BR The Classic Rock',
+    subtitle: 'Brasil · Rock Clássico & Nacional',
+    streamType: 'audio',
+    streamUrl: 'https://stream.zeno.fm/nbq1aq62gd0uv',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['rock', 'classic rock', 'nacional', 'brasil'],
+  },
+  {
+    id: 'radio-cur-jazz',
+    type: 'radio',
+    title: 'Smooth Jazz Lounge',
+    subtitle: 'Jazz Suave, Lo-Fi & Instrumental',
+    streamType: 'audio',
+    streamUrl: 'https://radio4.vip-radios.fm:18060/stream-128kmp3-SmoothJazzLounge',
+    source: 'Rádio Ao Vivo',
+    isLive: true,
+    tags: ['jazz', 'smooth', 'instrumental', 'relax', 'lofi', 'calma'],
   },
   {
     id: 'radio-cur-mix',
@@ -69,58 +135,15 @@ const CURATED_RADIOS: Array<MediaItem & { tags: string[] }> = [
     isLive: true,
     tags: ['mix', 'pop', 'eletronica', 'dance', 'fm', 'hits'],
   },
-  {
-    id: 'radio-cur-80hits',
-    type: 'radio',
-    title: '80 Hits Brasil',
-    subtitle: 'Brasil · Clássicos Anos 80, Flashback & Rock',
-    streamType: 'audio',
-    streamUrl: 'https://stm5.painelcast.com:7662/stream',
-    source: 'Rádio Ao Vivo',
-    isLive: true,
-    tags: ['flashback', '80', 'anos 80', 'rock', 'classicos', 'antigas'],
-  },
-  {
-    id: 'radio-cur-jazz',
-    type: 'radio',
-    title: 'Smooth Jazz Lounge',
-    subtitle: 'Internacional · Jazz Suave & Instrumental',
-    streamType: 'audio',
-    streamUrl: 'https://radio4.vip-radios.fm:18060/stream-128kmp3-SmoothJazzLounge',
-    source: 'Rádio Ao Vivo',
-    isLive: true,
-    tags: ['jazz', 'smooth', 'instrumental', 'relax', 'lofi', 'calma'],
-  },
-  {
-    id: 'radio-cur-somafm-groove',
-    type: 'radio',
-    title: 'SomaFM Groove Salad',
-    subtitle: 'Chillout, Ambient & Eletrônica Leve',
-    streamType: 'audio',
-    streamUrl: 'https://ice2.somafm.com/groovesalad-128-mp3',
-    source: 'SomaFM',
-    isLive: true,
-    tags: ['lofi', 'chill', 'ambient', 'eletronica', 'foco', 'trabalhar'],
-  },
 ];
 
+// Ordered by lightweight universal H.264 adaptive bitrate first (instant start & zero stutter)
 const CURATED_OPEN_TV: Array<MediaItem & { tags: string[] }> = [
-  {
-    id: 'tv-cur-cnn-brasil',
-    type: 'tv',
-    title: 'CNN Brasil',
-    subtitle: 'TV Aberta · Notícias ao Vivo 24h',
-    streamType: 'hls',
-    streamUrl: 'https://d25usgadhphvwi.cloudfront.net/hls/main.m3u8',
-    source: 'TV Aberta Ao Vivo',
-    isLive: true,
-    tags: ['cnn', 'noticias', 'jornal', 'jornalismo', 'brasil', 'ao vivo', 'tv'],
-  },
   {
     id: 'tv-cur-canal-gov',
     type: 'tv',
     title: 'Canal Gov (EBC Brasil)',
-    subtitle: 'TV Pública Nacional · Jornalismo & Brasil',
+    subtitle: 'TV Pública Nacional · H.264 Adaptativo (360p–720p)',
     streamType: 'hls',
     streamUrl: 'https://canalgov-stream.ebc.com.br/index.m3u8',
     source: 'TV Aberta EBC',
@@ -128,21 +151,33 @@ const CURATED_OPEN_TV: Array<MediaItem & { tags: string[] }> = [
     tags: ['brasil', 'ebc', 'gov', 'tv brasil', 'noticias', 'geral', 'tv'],
   },
   {
-    id: 'tv-cur-canal-educacao',
+    id: 'tv-cur-youtube-gospel',
     type: 'tv',
-    title: 'Canal Educação (EBC)',
-    subtitle: 'Cultura, Ciência & Educação',
-    streamType: 'hls',
-    streamUrl: 'https://canaleducacao-stream.ebc.com.br/index.m3u8',
-    source: 'TV Aberta EBC',
+    title: 'TV Gospel · Só Música Gospel (YouTube)',
+    subtitle: 'Louvor & Adoração 24h ao Vivo no YouTube',
+    streamType: 'youtube',
+    streamUrl: 'https://www.youtube.com/embed/qK5WIFzPdJo?autoplay=1&rel=0&playsinline=1',
+    youtubeId: 'qK5WIFzPdJo',
+    artworkUrl: 'https://i.ytimg.com/vi/qK5WIFzPdJo/hqdefault.jpg',
+    source: 'YouTube TV',
     isLive: true,
-    tags: ['educacao', 'cultura', 'ciencia', 'documentario', 'escola'],
+    tags: [
+      'gospel',
+      'youtube',
+      'louvor',
+      'louvores',
+      'adoracao',
+      'evangelica',
+      'hinos',
+      'musica gospel',
+      'tv gospel',
+    ],
   },
   {
     id: 'tv-cur-classique',
     type: 'tv',
     title: 'Classique TV',
-    subtitle: 'Filmes Clássicos & Cinema',
+    subtitle: 'Filmes Clássicos & Cinema (Conexão Rápida)',
     streamType: 'hls',
     streamUrl: 'https://stmv1.srvif.com/classique/classique/playlist.m3u8',
     source: 'TV Aberta Brasil',
@@ -150,15 +185,26 @@ const CURATED_OPEN_TV: Array<MediaItem & { tags: string[] }> = [
     tags: ['filme', 'filmes', 'cinema', 'classico', 'entretenimento'],
   },
   {
-    id: 'tv-cur-cindie',
+    id: 'tv-cur-amazon-sat',
     type: 'tv',
-    title: 'CINDIE TV Brasil',
-    subtitle: 'Cinema Independente & Séries',
+    title: 'Amazon Sat TV',
+    subtitle: 'Amazônia · Cultura, Natureza & Regional (Segmentos 2s)',
     streamType: 'hls',
-    streamUrl: 'https://cc-hqw8u5r1nshjc.akamaized.net/scheduler/scheduleMaster/352.m3u8',
-    source: 'TV Streaming Aberta',
+    streamUrl: 'https://amazonsat.brasilstream.com.br/hls/amazonsat/index.m3u8',
+    source: 'TV Regional Brasil',
     isLive: true,
-    tags: ['filme', 'filmes', 'series', 'cinema'],
+    tags: ['amazonia', 'amazon', 'natureza', 'cultura', 'norte', 'tv'],
+  },
+  {
+    id: 'tv-cur-canal-educacao',
+    type: 'tv',
+    title: 'Canal Educação (EBC)',
+    subtitle: 'Cultura, Ciência & Educação · H.264 Adaptativo',
+    streamType: 'hls',
+    streamUrl: 'https://canaleducacao-stream.ebc.com.br/index.m3u8',
+    source: 'TV Aberta EBC',
+    isLive: true,
+    tags: ['educacao', 'cultura', 'ciencia', 'documentario', 'escola'],
   },
   {
     id: 'tv-cur-aratu-on',
@@ -183,15 +229,26 @@ const CURATED_OPEN_TV: Array<MediaItem & { tags: string[] }> = [
     tags: ['gospel', 'musica', 'boas novas', 'familia', 'religiosa'],
   },
   {
-    id: 'tv-cur-amazon-sat',
+    id: 'tv-cur-cnn-brasil',
     type: 'tv',
-    title: 'Amazon Sat TV',
-    subtitle: 'Amazônia · Cultura, Natureza & Regional',
+    title: 'CNN Brasil',
+    subtitle: 'Notícias ao Vivo 24h (HEVC · Dispositivos Compatíveis)',
     streamType: 'hls',
-    streamUrl: 'https://amazonsat.brasilstream.com.br/hls/amazonsat/index.m3u8',
-    source: 'TV Regional Brasil',
+    streamUrl: 'https://d25usgadhphvwi.cloudfront.net/hls/main.m3u8',
+    source: 'TV Aberta Ao Vivo',
     isLive: true,
-    tags: ['amazonia', 'amazon', 'natureza', 'cultura', 'norte'],
+    tags: ['cnn', 'noticias', 'jornal', 'jornalismo', 'brasil', 'ao vivo'],
+  },
+  {
+    id: 'tv-cur-cindie',
+    type: 'tv',
+    title: 'CINDIE TV Brasil',
+    subtitle: 'Cinema Independente & Séries (Full HD)',
+    streamType: 'hls',
+    streamUrl: 'https://cc-hqw8u5r1nshjc.akamaized.net/scheduler/scheduleMaster/352.m3u8',
+    source: 'TV Streaming Aberta',
+    isLive: true,
+    tags: ['filme', 'filmes', 'series', 'cinema'],
   },
 ];
 
@@ -264,10 +321,11 @@ export async function searchRadioStations(
     }
   }
 
-  // Query Radio Browser API (free, no API key required)
-  const genericRadio = !nq || /^(radio|fm|am|brasil|ao vivo|som|tocar radio)$/i.test(nq);
+  // Query Radio Browser API (free, no API key required, strictly lastcheckok=1)
+  const genericRadio = !nq || /^(radio|fm|am|brasil|brasil fm|ao vivo|som|tocar radio)$/i.test(nq);
   const searchParams = new URLSearchParams({
     hidebroken: 'true',
+    lastcheckok: '1',
     order: 'clickcount',
     reverse: 'true',
     limit: '25',
@@ -278,90 +336,108 @@ export async function searchRadioStations(
     searchParams.set('name', q);
   }
 
-  for (const mirror of RADIO_BROWSER_MIRRORS) {
-    try {
-      const res = await fetch(
-        `${mirror}/json/stations/search?${searchParams.toString()}`,
-        {
-          headers: { 'User-Agent': 'JhonIA-MediaPlayer/1.0' },
-          signal: AbortSignal.timeout(4500),
-        },
-      );
-      if (!res.ok) continue;
-      let stations = (await res.json()) as Array<{
-        stationuuid?: string;
-        name?: string;
-        url_resolved?: string;
-        url?: string;
-        favicon?: string;
-        tags?: string;
-        country?: string;
-        bitrate?: number;
-      }>;
+  type RbStation = {
+    stationuuid?: string;
+    name?: string;
+    url_resolved?: string;
+    url?: string;
+    favicon?: string;
+    tags?: string;
+    country?: string;
+    bitrate?: number;
+    codec?: string;
+  };
 
-      // If name search was sparse, retry by tag (e.g. "sertanejo", "gospel", "rock")
-      if ((!Array.isArray(stations) || stations.length < 3) && !genericRadio) {
-        const tagParams = new URLSearchParams({
-          hidebroken: 'true',
-          order: 'clickcount',
-          reverse: 'true',
-          limit: '20',
-          tag: nq,
-        });
-        const tagRes = await fetch(
-          `${mirror}/json/stations/search?${tagParams.toString()}`,
+  // Race first two Radio Browser mirrors in parallel for fast response
+  let stations: RbStation[] = [];
+  try {
+    stations = await Promise.any(
+      RADIO_BROWSER_MIRRORS.slice(0, 2).map(async (mirror) => {
+        const res = await fetch(
+          `${mirror}/json/stations/search?${searchParams.toString()}`,
           {
             headers: { 'User-Agent': 'JhonIA-MediaPlayer/1.0' },
-            signal: AbortSignal.timeout(4000),
+            signal: AbortSignal.timeout(2400),
           },
         );
-        if (tagRes.ok) {
-          const tagStations = (await tagRes.json()) as typeof stations;
-          if (Array.isArray(tagStations)) {
-            stations = [...(stations || []), ...tagStations];
+        if (!res.ok) throw new Error('Mirror HTTP error');
+        const list = (await res.json()) as RbStation[];
+        if (!Array.isArray(list)) throw new Error('Invalid JSON');
+        if (list.length < 3 && !genericRadio) {
+          const tagParams = new URLSearchParams({
+            hidebroken: 'true',
+            lastcheckok: '1',
+            order: 'clickcount',
+            reverse: 'true',
+            limit: '20',
+            tag: nq,
+          });
+          const tagRes = await fetch(
+            `${mirror}/json/stations/search?${tagParams.toString()}`,
+            {
+              headers: { 'User-Agent': 'JhonIA-MediaPlayer/1.0' },
+              signal: AbortSignal.timeout(2200),
+            },
+          );
+          if (tagRes.ok) {
+            const tagStations = (await tagRes.json()) as RbStation[];
+            if (Array.isArray(tagStations)) {
+              return [...list, ...tagStations];
+            }
           }
         }
-      }
+        return list;
+      }),
+    );
+  } catch {
+    // Fallback cleanly to curated radios
+  }
 
-      if (Array.isArray(stations) && stations.length > 0) {
-        providers.push('Radio Browser');
-        for (const st of stations) {
-          const streamUrl = (st.url_resolved || st.url || '').trim();
-          if (!streamUrl.startsWith('https://')) continue;
-          // Prefer direct audio streams rather than .pls/.m3u wrappers
-          if (/\.(pls|m3u)$/i.test(streamUrl)) continue;
-          const cleanName = (st.name || 'Rádio Online').trim().slice(0, 72);
-          const tagSummary = (st.tags || '')
-            .split(',')
-            .map((t) => t.trim())
-            .filter(Boolean)
-            .slice(0, 3)
-            .join(' · ');
-          pushUnique({
-            id: `rb-${st.stationuuid || Math.random().toString(36).slice(2, 9)}`,
-            type: 'radio',
-            title: cleanName,
-            subtitle: [st.country || 'Brasil', tagSummary, st.bitrate ? `${st.bitrate} kbps` : '']
-              .filter(Boolean)
-              .join(' · '),
-            streamType: /\.m3u8($|\?)/i.test(streamUrl) ? 'hls' : 'audio',
-            streamUrl,
-            artworkUrl:
-              st.favicon && st.favicon.startsWith('https://') ? st.favicon : undefined,
-            source: 'Radio Browser',
-            isLive: true,
-          });
-          if (results.length >= limit) break;
-        }
-      }
-      if (results.length > 0) break;
-    } catch {
-      // Try next Radio Browser mirror
+  if (stations.length > 0) {
+    providers.push('Radio Browser');
+    // Prefer reliable light-to-medium streams (MP3/AAC 64-192kbps, non-M3U8 first)
+    const sorted = [...stations].sort((a, b) => {
+      const aUrl = a.url_resolved || a.url || '';
+      const bUrl = b.url_resolved || b.url || '';
+      const aHls = /\.m3u8($|\?)/i.test(aUrl) ? 1 : 0;
+      const bHls = /\.m3u8($|\?)/i.test(bUrl) ? 1 : 0;
+      if (aHls !== bHls) return aHls - bHls;
+      const aSweet = (a.bitrate || 0) >= 64 && (a.bitrate || 0) <= 192 ? 0 : 1;
+      const bSweet = (b.bitrate || 0) >= 64 && (b.bitrate || 0) <= 192 ? 0 : 1;
+      return aSweet - bSweet;
+    });
+
+    for (const st of sorted) {
+      const streamUrl = (st.url_resolved || st.url || '').trim();
+      if (!streamUrl.startsWith('https://')) continue;
+      if (/\.(pls|m3u)$/i.test(streamUrl)) continue;
+      const cleanName = (st.name || 'Rádio Online').trim().slice(0, 72);
+      const tagSummary = (st.tags || '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .slice(0, 2)
+        .join(' · ');
+      pushUnique({
+        id: `rb-${st.stationuuid || Math.random().toString(36).slice(2, 9)}`,
+        type: 'radio',
+        title: cleanName,
+        subtitle: [st.country || 'Brasil', tagSummary, st.bitrate ? `${st.bitrate} kbps` : '']
+          .filter(Boolean)
+          .join(' · '),
+        streamType: /\.m3u8($|\?)/i.test(streamUrl) ? 'hls' : 'audio',
+        streamUrl,
+        artworkUrl:
+          st.favicon && st.favicon.startsWith('https://') ? st.favicon : undefined,
+        source: 'Radio Browser',
+        isLive: true,
+      });
+      if (results.length >= limit) break;
     }
   }
 
-  // Always guarantee curated stations if results were empty
-  if (results.length === 0) {
+  // Always guarantee fast curated stations if results were sparse
+  if (results.length < 3) {
     for (const cur of CURATED_RADIOS) {
       pushUnique(cur);
     }
@@ -371,66 +447,213 @@ export async function searchRadioStations(
   return { items: results.slice(0, limit), providers };
 }
 
-async function searchYoutubeVideos(
+async function isYoutubeEmbeddable(videoId: string): Promise<boolean> {
+  try {
+    const res = await fetch(
+      `https://www.youtube.com/oembed?url=${encodeURIComponent(
+        `https://www.youtube.com/watch?v=${videoId}`,
+      )}&format=json`,
+      { signal: AbortSignal.timeout(1800) },
+    );
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function searchYoutubePublicFallback(
   query: string,
   options: { liveOnly?: boolean; limit?: number },
 ): Promise<MediaItem[]> {
-  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
-  if (!apiKey) return [];
   try {
-    const params = new URLSearchParams({
-      part: 'snippet',
-      type: 'video',
-      videoEmbeddable: 'true',
-      maxResults: String(options.limit ?? 6),
-      q: query,
-      key: apiKey,
-      regionCode: 'BR',
-      relevanceLanguage: 'pt',
-    });
-    if (options.liveOnly) {
-      params.set('eventType', 'live');
-    } else {
-      params.set('videoCategoryId', '10'); // Music
-    }
-
     const res = await fetch(
-      `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
-      { signal: AbortSignal.timeout(5000) },
+      `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}&hl=pt&gl=BR`,
+      {
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+          'Accept-Language': 'pt-BR,pt;q=0.9',
+        },
+        signal: AbortSignal.timeout(4000),
+      },
     );
     if (!res.ok) return [];
-    const data = (await res.json()) as {
-      items?: Array<{
-        id?: { videoId?: string };
-        snippet?: {
-          title?: string;
-          channelTitle?: string;
-          thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
+    const html = await res.text();
+    const match = html.match(/var ytInitialData\s*=\s*(\{.+?\});<\/script>/);
+    if (!match?.[1]) return [];
+
+    const data = JSON.parse(match[1]) as {
+      contents?: {
+        twoColumnSearchResultsRenderer?: {
+          primaryContents?: {
+            sectionListRenderer?: {
+              contents?: Array<{
+                itemSectionRenderer?: {
+                  contents?: Array<{
+                    videoRenderer?: {
+                      videoId?: string;
+                      title?: { runs?: Array<{ text?: string }> };
+                      ownerText?: { runs?: Array<{ text?: string }> };
+                      lengthText?: { simpleText?: string };
+                      badges?: Array<unknown>;
+                    };
+                  }>;
+                };
+              }>;
+            };
+          };
         };
-      }>;
+      };
     };
+
+    const sections =
+      data?.contents?.twoColumnSearchResultsRenderer?.primaryContents
+        ?.sectionListRenderer?.contents ?? [];
+
+    const rawCandidates: Array<{
+      videoId: string;
+      title: string;
+      channel: string;
+      isLive: boolean;
+      durationLabel: string;
+    }> = [];
+
+    for (const sec of sections) {
+      for (const row of sec?.itemSectionRenderer?.contents ?? []) {
+        const vr = row?.videoRenderer;
+        if (!vr?.videoId) continue;
+        const title = (vr.title?.runs ?? [])
+          .map((r) => r.text ?? '')
+          .join('')
+          .trim();
+        const channel = vr.ownerText?.runs?.[0]?.text?.trim() || 'YouTube';
+        const isLive = Boolean(
+          vr.badges?.some((b) => /AO VIVO|LIVE/i.test(JSON.stringify(b))),
+        );
+        const durationLabel = vr.lengthText?.simpleText?.trim() || (isLive ? 'Ao Vivo' : 'Vídeo');
+        if (!title) continue;
+        rawCandidates.push({
+          videoId: vr.videoId,
+          title,
+          channel,
+          isLive,
+          durationLabel,
+        });
+        if (rawCandidates.length >= 10) break;
+      }
+      if (rawCandidates.length >= 10) break;
+    }
+
+    if (rawCandidates.length === 0) return [];
+
+    const prioritized = options.liveOnly
+      ? [
+          ...rawCandidates.filter((c) => c.isLive),
+          ...rawCandidates.filter((c) => !c.isLive),
+        ]
+      : rawCandidates;
+
+    const targetCount = options.limit ?? 6;
+    const toCheck = prioritized.slice(0, Math.min(8, targetCount + 2));
+    const verified = await Promise.all(
+      toCheck.map(async (c) => ({
+        c,
+        ok: await isYoutubeEmbeddable(c.videoId),
+      })),
+    );
+
     const items: MediaItem[] = [];
-    for (const row of data.items ?? []) {
-      const videoId = row.id?.videoId;
-      if (!videoId) continue;
+    for (const { c, ok } of verified) {
+      if (!ok) continue;
       items.push({
-        id: `yt-${videoId}`,
+        id: `yt-${c.videoId}`,
         type: options.liveOnly ? 'tv' : 'music',
-        title: (row.snippet?.title || query).replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&quot;/g, '"'),
-        subtitle: `${row.snippet?.channelTitle || 'YouTube'} · ${options.liveOnly ? 'Ao Vivo' : 'Vídeo Completo'}`,
+        title: c.title,
+        subtitle: `${c.channel} · ${c.isLive ? 'Ao Vivo no YouTube' : c.durationLabel}`,
         streamType: 'youtube',
-        streamUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0`,
-        youtubeId: videoId,
-        artworkUrl:
-          row.snippet?.thumbnails?.high?.url || row.snippet?.thumbnails?.medium?.url,
+        streamUrl: `https://www.youtube.com/embed/${c.videoId}?autoplay=1&rel=0&playsinline=1`,
+        youtubeId: c.videoId,
+        artworkUrl: `https://i.ytimg.com/vi/${c.videoId}/hqdefault.jpg`,
         source: 'YouTube',
-        isLive: Boolean(options.liveOnly),
+        isLive: c.isLive,
       });
+      if (items.length >= targetCount) break;
     }
     return items;
   } catch {
     return [];
   }
+}
+
+async function searchYoutubeVideos(
+  query: string,
+  options: { liveOnly?: boolean; limit?: number; skipCategoryFilter?: boolean },
+): Promise<MediaItem[]> {
+  const apiKey = process.env.YOUTUBE_API_KEY?.trim();
+  if (apiKey) {
+    try {
+      const params = new URLSearchParams({
+        part: 'snippet',
+        type: 'video',
+        videoEmbeddable: 'true',
+        maxResults: String(options.limit ?? 6),
+        q: query,
+        key: apiKey,
+        regionCode: 'BR',
+        relevanceLanguage: 'pt',
+      });
+      if (options.liveOnly) {
+        params.set('eventType', 'live');
+      } else if (!options.skipCategoryFilter) {
+        params.set('videoCategoryId', '10'); // Music
+      }
+
+      const res = await fetch(
+        `https://www.googleapis.com/youtube/v3/search?${params.toString()}`,
+        { signal: AbortSignal.timeout(4500) },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as {
+          items?: Array<{
+            id?: { videoId?: string };
+            snippet?: {
+              title?: string;
+              channelTitle?: string;
+              thumbnails?: { high?: { url?: string }; medium?: { url?: string } };
+            };
+          }>;
+        };
+        const items: MediaItem[] = [];
+        for (const row of data.items ?? []) {
+          const videoId = row.id?.videoId;
+          if (!videoId) continue;
+          items.push({
+            id: `yt-${videoId}`,
+            type: options.liveOnly || options.skipCategoryFilter ? 'tv' : 'music',
+            title: (row.snippet?.title || query)
+              .replace(/&amp;/g, '&')
+              .replace(/&#39;/g, "'")
+              .replace(/&quot;/g, '"'),
+            subtitle: `${row.snippet?.channelTitle || 'YouTube'} · ${
+              options.liveOnly ? 'Ao Vivo' : 'Vídeo Completo'
+            }`,
+            streamType: 'youtube',
+            streamUrl: `https://www.youtube.com/embed/${videoId}?autoplay=1&rel=0&playsinline=1`,
+            youtubeId: videoId,
+            artworkUrl:
+              row.snippet?.thumbnails?.high?.url || row.snippet?.thumbnails?.medium?.url,
+            source: 'YouTube',
+            isLive: Boolean(options.liveOnly),
+          });
+        }
+        if (items.length > 0) return items;
+      }
+    } catch {
+      // Fall through to zero-key public search fallback
+    }
+  }
+
+  return searchYoutubePublicFallback(query, options);
 }
 
 export async function searchMusicTracks(
@@ -687,23 +910,66 @@ export async function searchTvChannels(
     results.push(item);
   };
 
-  // Optional YouTube Live TV search when YOUTUBE_API_KEY is present
-  if (hasYoutubeApiKey()) {
+  const genericTv =
+    !nq || /^(tv|tv ao vivo|televisao|canal|canais|aberta|tv aberta)$/i.test(nq);
+  const wantsYoutube =
+    /\b(youtube|yt|video|videos|clipe|clipes|pregacao|pregacoes)\b/i.test(nq);
+  const wantsGospel = /\b(gospel|louvor|louvores|adoracao|evangelic|hino|hinos)\b/i.test(
+    nq,
+  );
+
+  // Strip wrapper words so YouTube search receives the exact clean topic
+  const cleanYtTopic = q
+    .replace(/\b(no youtube|do youtube|pelo youtube|via youtube|youtube|yt|na tv|tv ao vivo|videos de|video de|canal de|canal)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // If user asked for YouTube / Gospel TV / specific video topic, connect YouTube directly inside TV!
+  if (wantsYoutube || wantsGospel || (!genericTv && !CURATED_OPEN_TV.some((ch) => normStr(ch.title).includes(nq)))) {
+    if (wantsGospel) {
+      const gospelChannel = CURATED_OPEN_TV.find((c) => c.id === 'tv-cur-youtube-gospel');
+      if (gospelChannel) {
+        pushUnique(gospelChannel);
+      }
+    }
+
     const ytQuery =
-      !nq || /^(tv|tv ao vivo|televisao|canal|canais)$/i.test(nq)
-        ? 'tv brasil ao vivo noticias'
-        : `${q} ao vivo`;
-    const ytLive = await searchYoutubeVideos(ytQuery, { liveOnly: true, limit: 4 });
+      cleanYtTopic && cleanYtTopic.length >= 2
+        ? cleanYtTopic
+        : wantsGospel
+          ? 'musica gospel ao vivo louvor'
+          : 'tv brasil ao vivo';
+
+    const ytResults = await searchYoutubeVideos(ytQuery, {
+      liveOnly: false,
+      limit: wantsYoutube ? 7 : 4,
+      skipCategoryFilter: true,
+    });
+    if (ytResults.length > 0) {
+      providers.push('YouTube TV');
+      for (const yt of ytResults) {
+        pushUnique({
+          ...yt,
+          type: 'tv',
+        });
+      }
+    }
+  } else if (hasYoutubeApiKey() && !genericTv) {
+    const ytLive = await searchYoutubeVideos(`${q} ao vivo`, {
+      liveOnly: true,
+      limit: 4,
+      skipCategoryFilter: true,
+    });
     if (ytLive.length > 0) {
       providers.push('YouTube Live');
-      ytLive.forEach(pushUnique);
+      ytLive.forEach((yt) => pushUnique({ ...yt, type: 'tv' }));
     }
   }
 
-  // Score curated CORS-verified open BR channels
+  // Score curated CORS-verified open BR channels & TV Gospel YouTube
   const scoredCurated = CURATED_OPEN_TV.map((ch) => {
     let score = 1;
-    if (nq && !/^(tv|tv ao vivo|televisao|canal|canais|aberta)$/i.test(nq)) {
+    if (nq && !genericTv) {
       if (normStr(ch.title).includes(nq)) score += 10;
       if (ch.tags.some((t) => nq.includes(t) || t.includes(nq))) score += 5;
     }
@@ -711,47 +977,56 @@ export async function searchTvChannels(
   }).sort((a, b) => b.score - a.score);
 
   for (const row of scoredCurated) {
-    if (!nq || row.score > 1 || /^(tv|tv ao vivo|televisao|canal|canais|aberta)$/i.test(nq)) {
+    if (genericTv || row.score > 1) {
       pushUnique(row.ch);
     }
   }
   providers.push('TV Aberta Brasil');
 
-  // Supplement with IPTV-org Brazilian open streams verified CORS '*'
-  const iptvEntries = await getIptvBrCache();
-  if (iptvEntries.length > 0) {
-    const genericTv = !nq || /^(tv|tv ao vivo|televisao|canal|canais|aberta)$/i.test(nq);
-    const candidates = iptvEntries
-      .filter((entry) => {
-        if (seenUrls.has(entry.url)) return false;
-        if (genericTv) return true;
-        const nameNorm = normStr(entry.name);
-        const catNorm = normStr(entry.categories.join(' '));
-        return nameNorm.includes(nq) || catNorm.includes(nq);
-      })
-      .slice(0, 12);
+  // Fast-path: for generic TV open, return verified curated H.264 channels immediately without blocking 5-8s on iptv-org download!
+  const iptvWarm = Boolean(iptvCache && Date.now() < iptvCache.expiresAt);
+  if (!iptvWarm) {
+    // Warm iptvCache asynchronously in the background for future channel searches
+    void getIptvBrCache();
+  }
 
-    const probed = await Promise.all(
-      candidates.map(async (c) => ({
-        c,
-        ok: await probeHlsCorsPlayable(c.url),
-      })),
-    );
-    const playable = probed.filter((p) => p.ok).map((p) => p.c);
-    if (playable.length > 0) {
-      providers.push('IPTV-org BR');
-      for (const ch of playable) {
-        pushUnique({
-          id: `iptv-${Buffer.from(ch.url).toString('base64').slice(0, 14)}`,
-          type: 'tv',
-          title: ch.name,
-          subtitle: `TV Aberta · ${ch.categories.join(' · ') || 'Ao Vivo'}`,
-          streamType: 'hls',
-          streamUrl: ch.url,
-          source: 'IPTV-org BR',
-          isLive: true,
-        });
-        if (results.length >= limit) break;
+  if (iptvWarm || (!genericTv && results.length < 3)) {
+    const iptvEntries = await getIptvBrCache();
+    if (iptvEntries.length > 0) {
+      const candidates = iptvEntries
+        .filter((entry) => {
+          if (seenUrls.has(entry.url)) return false;
+          if (genericTv) return true;
+          const nameNorm = normStr(entry.name);
+          const catNorm = normStr(entry.categories.join(' '));
+          return nameNorm.includes(nq) || catNorm.includes(nq);
+        })
+        .slice(0, 8);
+
+      if (candidates.length > 0) {
+        const probed = await Promise.all(
+          candidates.map(async (c) => ({
+            c,
+            ok: await probeHlsCorsPlayable(c.url),
+          })),
+        );
+        const playable = probed.filter((p) => p.ok).map((p) => p.c);
+        if (playable.length > 0) {
+          providers.push('IPTV-org BR');
+          for (const ch of playable) {
+            pushUnique({
+              id: `iptv-${Buffer.from(ch.url).toString('base64').slice(0, 14)}`,
+              type: 'tv',
+              title: ch.name,
+              subtitle: `TV Aberta · ${ch.categories.join(' · ') || 'Ao Vivo'}`,
+              streamType: 'hls',
+              streamUrl: ch.url,
+              source: 'IPTV-org BR',
+              isLive: true,
+            });
+            if (results.length >= limit) break;
+          }
+        }
       }
     }
   }
@@ -887,9 +1162,9 @@ export function detectMediaIntentFromText(rawText: string): {
     ) && /\b(site|sistema|pagina|app|aplicativo|painel|dashboard)\b/.test(norm);
   if (isSiteOrSystemBuild) return null;
 
-  // Quick playback control verbs when user refers to music/radio/tv/player
+  // Quick playback control verbs when user refers to music/radio/tv/youtube/player
   const mentionsMediaSubject =
-    /\b(radio|tv|televisao|musica|musicas|som|player|faixa|canal|estacao|playlist)\b/.test(
+    /\b(radio|tv|televisao|youtube|yt|video|videos|clipe|musica|musicas|gospel|louvor|som|player|faixa|canal|estacao|playlist)\b/.test(
       norm,
     );
 
@@ -897,7 +1172,7 @@ export function detectMediaIntentFromText(rawText: string): {
     /\b(fecha|fechar|feche|desliga|desligar|desligue)\b/.test(norm) &&
     mentionsMediaSubject
   ) {
-    const mode: MediaMode = /\btv|televisao|canal\b/.test(norm)
+    const mode: MediaMode = /\btv|televisao|canal|youtube|video\b/.test(norm)
       ? 'tv'
       : /\bradio|estacao\b/.test(norm)
         ? 'radio'
@@ -909,7 +1184,7 @@ export function detectMediaIntentFromText(rawText: string): {
     /\b(pausa|pausar|pause|para|parar|pare|silencia|muta|mudo)\b/.test(norm) &&
     mentionsMediaSubject
   ) {
-    const mode: MediaMode = /\btv|televisao|canal\b/.test(norm)
+    const mode: MediaMode = /\btv|televisao|canal|youtube|video\b/.test(norm)
       ? 'tv'
       : /\bradio|estacao\b/.test(norm)
         ? 'radio'
@@ -928,7 +1203,7 @@ export function detectMediaIntentFromText(rawText: string): {
     /\b(proxima|proximo|avanca|avancar|pula|pular)\b/.test(norm) &&
     mentionsMediaSubject
   ) {
-    const mode: MediaMode = /\btv|televisao|canal\b/.test(norm)
+    const mode: MediaMode = /\btv|televisao|canal|youtube|video\b/.test(norm)
       ? 'tv'
       : /\bradio|estacao\b/.test(norm)
         ? 'radio'
@@ -940,7 +1215,7 @@ export function detectMediaIntentFromText(rawText: string): {
     /\b(anterior|volta|voltar)\b/.test(norm) &&
     mentionsMediaSubject
   ) {
-    const mode: MediaMode = /\btv|televisao|canal\b/.test(norm)
+    const mode: MediaMode = /\btv|televisao|canal|youtube|video\b/.test(norm)
       ? 'tv'
       : /\bradio|estacao\b/.test(norm)
         ? 'radio'
@@ -952,7 +1227,7 @@ export function detectMediaIntentFromText(rawText: string): {
     /\b(continua|continuar|retoma|retomar|despausa)\b/.test(norm) &&
     mentionsMediaSubject
   ) {
-    const mode: MediaMode = /\btv|televisao|canal\b/.test(norm)
+    const mode: MediaMode = /\btv|televisao|canal|youtube|video\b/.test(norm)
       ? 'tv'
       : /\bradio|estacao\b/.test(norm)
         ? 'radio'
@@ -960,32 +1235,64 @@ export function detectMediaIntentFromText(rawText: string): {
     return { mode, action: 'resume' };
   }
 
-  // Opening / Playing commands
-  const playOrOpenVerb =
-    /\b(ativa|ativar|ative|liga|ligar|ligue|abre|abrir|abra|toca|tocar|toque|coloca|colocar|coloque|bota|botar|bote|poe|por|ouvir|escutar|assistir|play|player)\b/.test(
-      norm,
-    );
-
-  if (!playOrOpenVerb && !mentionsMediaSubject) {
+  // Never auto-open when user says NOT to open something or is only asking a question without an order
+  if (/\b(nao abre|nao abra|nao abrir|nao e pra abrir|sem abrir|so responde|so fala)\b/.test(norm)) {
     return null;
   }
 
-  // Must either use an explicit playback/open media phrase OR mention radio/tv/music with intent
+  // Opening / Playing / Explicit YouTube Search commands MUST use an explicit command/order phrase
+  const explicitOrderVerb =
+    /\b(ativa|ativar|ative|liga|ligar|ligue|abre|abrir|abra|toca|tocar|toque|coloca|colocar|coloque|bota|botar|bote|poe|por|sintoniza|sintonizar|sintonize|quero ouvir|quero assistir|quero ver)\b/.test(
+      norm,
+    );
+
+  const explicitYoutubeSearchOrder =
+    /\b(busca|buscar|busque|procura|procurar|procure|pesquisa|pesquisar|pesquise|abre|abrir|abra|coloca|colocar|coloque|toca|tocar|toque|bota|botar|bote|ver|assistir)\s+(?:um\s+|uma\s+|os\s+|as\s+|o\s+|a\s+)?(?:videos?\s+)?(?:no|do|pelo|via)?\s*\b(youtube|yt)\b|\b(youtube|yt)\s+(?:de|sobre|para|pra)\b/.test(
+      norm,
+    );
+
+  const isPureQuestion =
+    /\b(como funciona|o que e|o que significa|qual a chave|qual valor|voce tem|vc tem|tem como|por que|porque|cade|cadê|onde fica|explica|me explica)\b/.test(
+      norm,
+    ) &&
+    !explicitOrderVerb &&
+    !explicitYoutubeSearchOrder;
+
+  if (isPureQuestion) {
+    return null;
+  }
+
+  if (!explicitOrderVerb && !explicitYoutubeSearchOrder) {
+    return null;
+  }
+
   const explicitTrigger =
-    /\b(ativa o som|ativar o som|liga a tv|ligar a tv|abre a tv|abrir a tv|abre o radio|abrir o radio|liga o radio|ligar o radio|player de|toca musica|tocar musica|coloca musica|coloca na radio|coloca na tv|toca radio|toca uma musica|quero ouvir|assistir tv|ver tv)\b/.test(
+    explicitYoutubeSearchOrder ||
+    /\b(ativa o som|ativar o som|liga a tv|ligar a tv|abre a tv|abrir a tv|abre o radio|abrir o radio|liga o radio|ligar o radio|player de|toca musica|tocar musica|coloca musica|coloca na radio|coloca na tv|toca radio|toca uma musica|quero ouvir|quero assistir|assistir tv|ver tv)\b/.test(
       norm,
     ) ||
-    (playOrOpenVerb && mentionsMediaSubject);
+    (explicitOrderVerb && mentionsMediaSubject);
 
   if (!explicitTrigger) {
     return null;
   }
 
-  // Determine mode
+  const explicitYoutubeAsk = /\b(youtube|yt)\b/.test(norm);
+
+  // Determine mode: YouTube videos & Gospel TV channels route straight into TV viewport
   let mode: MediaMode = 'music';
-  if (/\b(tv|televisao|canal|canais|telejornal|cnn|bandnews|record news|canal gov|cultura)\b/.test(norm)) {
+  if (
+    explicitYoutubeAsk ||
+    /\b(tv|televisao|canal|canais|telejornal|cnn|bandnews|record news|canal gov|cultura|video|videos|clipe|clipes|tv gospel|canal gospel)\b/.test(
+      norm,
+    )
+  ) {
     mode = 'tv';
-  } else if (/\b(radio|radios|estacao|estacoes|fm|am|jovem pan|cbn|antena 1|alpha fm|mix fm)\b/.test(norm)) {
+  } else if (
+    /\b(radio|radios|estacao|estacoes|fm|am|jovem pan|cbn|antena 1|alpha fm|mix fm)\b/.test(
+      norm,
+    )
+  ) {
     mode = 'radio';
   } else {
     mode = 'music';
@@ -994,13 +1301,26 @@ export function detectMediaIntentFromText(rawText: string): {
   // Extract the query / ordered list after the trigger words
   let extracted = text
     .replace(
-      /^.*?\b(?:toca|tocar|toque|coloca|colocar|coloque|bota|botar|bote|ouvir|escutar|assistir|sintoniza|sintonizar|no canal|na radio|na r[aá]dio|na tv|player de m[uú]sica|player de r[aá]dio|player de tv|som de r[aá]dio|som de tv)\b/i,
+      /^.*?\b(?:abre|abrir|abra|liga|ligar|ligue|ativa|ativar|ative|toca|tocar|toque|coloca|colocar|coloque|bota|botar|bote|ouvir|escutar|assistir|sintoniza|sintonizar|sintonize|no youtube|do youtube|pelo youtube|buscar no youtube|busca no youtube|procurar no youtube|procura no youtube|pesquisar no youtube|pesquisa no youtube|no canal|na radio|na r[aá]dio|na tv|player de m[uú]sica|player de r[aá]dio|player de tv|som de r[aá]dio|som de tv)\b/i,
       '',
     )
+    .replace(/^(?:o|a|os|as|um|uma)\s+/i, '')
     .trim();
 
-  if (!extracted || extracted.length < 2 || /^(e|ou|a|o|tv|radio|r[aá]dio|musica|m[uú]sica|pra mim|para mim)$/i.test(normStr(extracted))) {
+  if (
+    !extracted ||
+    extracted.length < 2 ||
+    /^(?:e|ou|a|o|tv|tv ao vivo|televisao|radio|r[aá]dio|musica|m[uú]sica|youtube|video|videos|pra mim|para mim)$/i.test(
+      normStr(extracted),
+    )
+  ) {
     extracted = '';
+  }
+
+  if (explicitYoutubeAsk && extracted && !/\byoutube\b/i.test(extracted)) {
+    extracted = `youtube ${extracted}`;
+  } else if (explicitYoutubeAsk && !extracted) {
+    extracted = /\bgospel\b/i.test(norm) ? 'youtube musica gospel ao vivo' : 'youtube brasil';
   }
 
   const orderedQueue = extracted ? parseOrderedQueueFromText(extracted) : [];

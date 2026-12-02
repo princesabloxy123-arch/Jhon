@@ -22,6 +22,7 @@ interface HologramCanvasProps {
   presetVersion: number;
   activityState: RobotActivityState;
   audioLevelRef: MutableRefObject<number>;
+  paused?: boolean;
 }
 
 const CAMERA_PRESET_POSITIONS: Record<CameraPreset, [number, number, number]> = {
@@ -58,10 +59,12 @@ export function HologramCanvas({
   presetVersion,
   activityState,
   audioLevelRef,
+  paused = false,
 }: HologramCanvasProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const settingsRef = useRef<HologramSettings>(settings);
   const activityStateRef = useRef<RobotActivityState>(activityState);
+  const pausedRef = useRef<boolean>(paused);
   const cameraTransitionRef = useRef<{
     active: boolean;
     preset: CameraPreset;
@@ -77,6 +80,10 @@ export function HologramCanvas({
   useEffect(() => {
     activityStateRef.current = activityState;
   }, [activityState]);
+
+  useEffect(() => {
+    pausedRef.current = paused;
+  }, [paused]);
 
   useEffect(() => {
     cameraTransitionRef.current = {
@@ -318,6 +325,13 @@ export function HologramCanvas({
 
     function tick() {
       if (disposed) return;
+
+      if (pausedRef.current || document.hidden) {
+        // Drain clock delta so resuming does not cause an animation jump
+        clock.getDelta();
+        frameId = window.setTimeout(tick, 220);
+        return;
+      }
 
       const delta = clock.getDelta();
       const elapsed = clock.getElapsedTime();
