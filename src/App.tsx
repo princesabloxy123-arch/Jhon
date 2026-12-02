@@ -740,6 +740,27 @@ export default function App() {
     [],
   );
 
+  const isGenuineSpokenQuestion = useCallback(
+    (transcript?: string | null, res?: ThinkApiResponse | null): boolean => {
+      const clean = (transcript ?? '').trim();
+      if (clean.length < 2) return false;
+      if (
+        /^(\[?sil[eê]ncio\]?|comando de voz|\.{2,}|…)$/i.test(clean) ||
+        /\[?sil[eê]ncio\]?/i.test(clean)
+      ) {
+        return false;
+      }
+      if (res?.activeRouter === 'backup-kb-voice-ready') {
+        return false;
+      }
+      if (res?.replyText && /\[?sil[eê]ncio\]?/i.test(res.replyText)) {
+        return false;
+      }
+      return true;
+    },
+    [],
+  );
+
   const applyThinkResponse = useCallback(
     async (
       data: ThinkApiResponse,
@@ -749,6 +770,7 @@ export default function App() {
         skipVisualApply?: boolean;
         processingMs?: number;
         questionMs?: number | null;
+        hasRealQuestion?: boolean;
       },
     ) => {
       if (data.apiStatus) {
@@ -894,15 +916,20 @@ export default function App() {
           );
         }
 
-        if (typeof computedProcessMs === 'number') {
+        const hasGenuineQuestion =
+          Boolean(options?.hasRealQuestion) &&
+          data.activeRouter !== 'backup-kb-voice-ready' &&
+          !/\[?sil[eê]ncio\]?/i.test(replyText);
+
+        if (hasGenuineQuestion && typeof computedProcessMs === 'number') {
           showTurnTimingHud(options?.questionMs ?? null, computedProcessMs);
         }
 
-        // Finaliza processamento (cérebro 3D some) e ativa aba de resposta automaticamente
+        // Finaliza processamento (cérebro 3D some) e só ativa aba de resposta se houve pergunta real
         processStartedAtRef.current = null;
         setActiveQuestionMs(null);
         setIsThinking(false);
-        if (!handledTab) {
+        if (!handledTab && hasGenuineQuestion) {
           setActiveTab('response');
           setWorkspaceOpen(true);
         }
@@ -1092,6 +1119,7 @@ export default function App() {
                 skipAudio: true,
                 processingMs: previewElapsedMs,
                 questionMs: null,
+                hasRealQuestion: true,
               });
             },
           },
@@ -1101,6 +1129,7 @@ export default function App() {
           skipVisualApply: appliedPreview,
           processingMs: previewElapsedMs,
           questionMs: null,
+          hasRealQuestion: true,
         });
       } catch (err) {
         processStartedAtRef.current = null;
@@ -1159,6 +1188,8 @@ export default function App() {
         ? userRef.current.uid
         : null;
 
+      let lastCapturedTranscript = '';
+
       try {
         processStartedAtRef.current = performance.now();
         setActiveQuestionMs(meta.speechDurationMs);
@@ -1171,12 +1202,11 @@ export default function App() {
         }));
 
         let userTurnSaved = false;
-        let lastCapturedTranscript = '';
         let appliedPreview = false;
         let previewElapsedMs: number | undefined;
         const commitUserTranscript = (rawTranscript: string) => {
           const clean = rawTranscript.trim();
-          if (!clean || userTurnSaved) return;
+          if (!isGenuineSpokenQuestion(clean, null) || userTurnSaved) return;
           userTurnSaved = true;
           void consumeSearchQuota();
           const userMsg: ConversationMessage = {
@@ -1211,15 +1241,18 @@ export default function App() {
           },
           {
             onTranscript: (t) => {
-              if (t.trim()) {
+              if (isGenuineSpokenQuestion(t, null)) {
                 lastCapturedTranscript = t.trim();
                 commitUserTranscript(lastCapturedTranscript);
               }
             },
             onPreview: async (preview) => {
               const t = (preview.transcript ?? lastCapturedTranscript).trim();
-              if (t) commitUserTranscript(t);
-              if (t || (preview.replyText ?? '').trim()) {
+              if (!isGenuineSpokenQuestion(t, preview)) {
+                return;
+              }
+              commitUserTranscript(t);
+              if ((preview.replyText ?? '').trim()) {
                 appliedPreview = true;
                 previewElapsedMs = processStartedAtRef.current
                   ? Math.max(
@@ -1231,6 +1264,7 @@ export default function App() {
                   skipAudio: true,
                   processingMs: previewElapsedMs,
                   questionMs: meta.speechDurationMs,
+                  hasRealQuestion: true,
                 });
               }
             },
@@ -1240,7 +1274,7 @@ export default function App() {
         const finalTranscript = (
           doneResult.transcript ?? lastCapturedTranscript
         ).trim();
-        if (!finalTranscript && !(doneResult.replyText ?? '').trim()) {
+        if (!isGenuineSpokenQuestion(finalTranscript, doneResult)) {
           processStartedAtRef.current = null;
           setActiveQuestionMs(null);
           setTurnPhase('idle');
@@ -1248,12 +1282,13 @@ export default function App() {
           return;
         }
 
-        commitUserTranscript(finalTranscript || 'Comando de voz');
+        commitUserTranscript(finalTranscript);
 
         await applyThinkResponse(doneResult, activeUid, {
           skipVisualApply: appliedPreview,
           processingMs: previewElapsedMs,
           questionMs: meta.speechDurationMs,
+          hasRealQuestion: true,
         });
       } catch (err) {
         processStartedAtRef.current = null;
@@ -1265,6 +1300,12 @@ export default function App() {
             : 'Ocorreu um erro ao processar sua pergunta.';
         console.error('Erro no processamento de voz:', err);
         setSideMicNotice(errText.slice(0, 90));
+
+        if (!isGenuineSpokenQuestion(lastCapturedTranscript, null)) {
+          setTurnPhase('idle');
+          return;
+        }
+
         const errMsg: ConversationMessage = {
           id: generateSafeId('r'),
           role: 'robot',
@@ -1290,7 +1331,12 @@ export default function App() {
         }
       }
     },
-    [applyThinkResponse, consumeSearchQuota, fetchThinkStream],
+    [
+      applyThinkResponse,
+      consumeSearchQuota,
+      fetchThinkStream,
+      isGenuineSpokenQuestion,
+    ],
   );
 
   const hasReachedSearchLimit = Boolean(
@@ -1781,7 +1827,7 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="absolute top-16 sm:top-5 left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none"
+              className="absolute top-[106px] lg:top-[62px] left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 {isHearingSpeech ? (
