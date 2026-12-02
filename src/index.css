@@ -109,6 +109,15 @@ input[type="range"].holo-slider::-moz-range-thumb {
   animation: jhonSlowDotBlink 2.8s ease-in-out infinite;
 }
 
+@keyframes tvShowcaseBar {
+  0% {
+    transform: scaleX(0);
+  }
+  100% {
+    transform: scaleX(1);
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

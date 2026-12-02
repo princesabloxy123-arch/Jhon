@@ -21,6 +21,7 @@ import {
   Layers,
   Link2,
   Lock,
+  LogIn,
   LogOut,
   MapPin,
   Maximize2,
@@ -134,6 +135,7 @@ interface WorkspaceDrawerProps {
   onSelectPublishedSite: (site: PublishedSite, targetTab?: WorkspaceTabMode) => void;
   onDeletePublishedSite: (siteId: string) => Promise<void>;
   onConnectGoogle: () => void;
+  onOpenLoginModal?: () => void;
   onSendTextCommand: (text: string) => void;
   onRestoreBackup: (payload: {
     messages?: ConversationMessage[];
@@ -200,6 +202,7 @@ export function WorkspaceDrawer({
   onSelectPublishedSite,
   onDeletePublishedSite,
   onConnectGoogle,
+  onOpenLoginModal,
   onSendTextCommand,
   onRestoreBackup,
   platformConfig,
@@ -557,7 +560,7 @@ export function WorkspaceDrawer({
             <span className="hidden sm:inline-flex items-center px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-medium text-emerald-200 shrink-0">
               Pacote Liberado
             </span>
-          ) : (
+          ) : user && user.emailVerified && userProfile ? (
             <button
               type="button"
               onClick={() => onOpenPaywall('package_locked')}
@@ -566,7 +569,19 @@ export function WorkspaceDrawer({
             >
               <Lock className="w-3 h-3" aria-hidden="true" />
               <span>
-                Pesquisas: {searchesUsed}/{platformConfig.maxFreeSearches}
+                Tarefas: {searchesUsed}/{platformConfig.maxFreeSearches}
+              </span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => (onOpenLoginModal ? onOpenLoginModal() : onConnectGoogle())}
+              className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 text-[11px] font-medium text-sky-200 shrink-0 transition-colors"
+              title="Sem login seu uso fica limitado a 80%. Faça login com e-mail para liberar 100%"
+            >
+              <LogIn className="w-3 h-3" aria-hidden="true" />
+              <span>
+                Uso (80%): {searchesUsed}/{Math.max(1, Math.floor((platformConfig.maxFreeSearches || 50) * 0.8))}
               </span>
             </button>
           )}
@@ -603,7 +618,7 @@ export function WorkspaceDrawer({
             variant="header"
           />
 
-          {user && (
+          {user ? (
             <button
               type="button"
               onClick={onSignOut}
@@ -613,6 +628,17 @@ export function WorkspaceDrawer({
             >
               <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">Sair</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => (onOpenLoginModal ? onOpenLoginModal() : onConnectGoogle())}
+              aria-label="Entrar com e-mail para liberar 100%"
+              title="Fazer login com e-mail para ter 100% de uso na plataforma"
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-xs font-medium text-sky-100 transition-colors"
+            >
+              <LogIn className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Entrar 100%</span>
             </button>
           )}
 
@@ -2097,14 +2123,14 @@ export function WorkspaceDrawer({
                 {!user && (
                   <div className="rounded-xl border border-sky-400/25 bg-sky-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <p className="text-xs text-slate-200 leading-relaxed">
-                      Conecte sua conta Google para sincronizar toda a memória do Jhon e seus sites publicados na nuvem.
+                      Sem login seu uso fica limitado a 80%. Faça login com e-mail e conclua o cadastro para liberar 100% de uso na plataforma e salvar sua memória na nuvem.
                     </p>
                     <button
                       type="button"
-                      onClick={onConnectGoogle}
+                      onClick={() => (onOpenLoginModal ? onOpenLoginModal() : onConnectGoogle())}
                       className="px-3.5 py-2 min-h-[38px] rounded-lg bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/40 text-xs font-medium text-white whitespace-nowrap shrink-0 transition-colors"
                     >
-                      Conectar Google
+                      Entrar com E-mail (100%)
                     </button>
                   </div>
                 )}

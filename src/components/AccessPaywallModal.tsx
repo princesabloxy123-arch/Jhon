@@ -175,12 +175,12 @@ export function AccessPaywallModal({
             <div>
               <h2 className="text-base font-semibold text-white">
                 {reason === 'search_limit'
-                  ? `Limite de ${platformConfig.maxFreeSearches} Pesquisas Atingido — Acesso Bloqueado`
+                  ? `Limite de ${platformConfig.maxFreeSearches} Usos/Tarefas Atingido`
                   : 'Pacote de Bancos & Gerenciamento Completo'}
               </h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
                 {reason === 'search_limit'
-                  ? `Você atingiu o limite de ${platformConfig.maxFreeSearches} pesquisas gratuitas. Realize o pagamento via PIX para liberar pesquisas ilimitadas e todo o sistema.`
+                  ? `Você atingiu o limite de ${platformConfig.maxFreeSearches} tarefas e usos na plataforma. Entre em contato pelo WhatsApp ${platformConfig.adminWhatsapp} para liberar acesso ilimitado.`
                   : 'Libere pesquisas ilimitadas e todas as opções de gerenciamento e bancos do sistema.'}
               </p>
             </div>
@@ -203,11 +203,17 @@ export function AccessPaywallModal({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-semibold text-emerald-200 flex items-center gap-1.5">
               <MessageCircle className="w-4 h-4" />
-              <span>WhatsApp do Administrador ({platformConfig.adminOwnerName})</span>
+              <span>WhatsApp ({platformConfig.adminOwnerName})</span>
             </span>
-            <span className="font-mono text-sm font-bold text-white bg-emerald-500/25 px-2.5 py-0.5 rounded-lg border border-emerald-400/40">
-              {platformConfig.adminWhatsapp}
-            </span>
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 font-mono text-sm font-bold text-slate-950 bg-emerald-400 hover:bg-emerald-300 px-3 py-1 rounded-lg transition-colors"
+            >
+              <MessageCircle className="w-3.5 h-3.5" />
+              <span>{platformConfig.adminWhatsapp}</span>
+            </a>
           </div>
 
           <div className="rounded-xl border border-sky-400/30 bg-[#040814] p-3 space-y-2">

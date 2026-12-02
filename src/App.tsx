@@ -18,16 +18,22 @@ import {
 } from 'firebase/auth';
 import {
   AudioLines,
+  ChevronDown,
   ImagePlus,
+  LogIn,
+  LogOut,
   Mic,
   MicOff,
   Radio,
   Settings2,
   Shield,
+  Sparkles,
   Terminal,
   Tv,
+  UserCheck,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
@@ -35,6 +41,7 @@ import { AuthRegistrationModal } from './components/AuthRegistrationModal';
 import { FloatingGpsWidget } from './components/FloatingGpsWidget';
 import { FloatingIntroVideoWidget } from './components/FloatingIntroVideoWidget';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
+import { FloatingTvShowcaseWidget } from './components/FloatingTvShowcaseWidget';
 import { HologramCanvas } from './components/HologramCanvas';
 import {
   MediaRadioTvPlayer,
@@ -194,7 +201,27 @@ export default function App() {
     DEFAULT_PLATFORM_CONFIG,
   );
   const [platformUser, setPlatformUser] = useState<PlatformUser | null>(null);
-  const [localSearchCount, setLocalSearchCount] = useState(0);
+  const [localSearchCount, setLocalSearchCount] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem('jhon_guest_usage_count') || '0');
+      return Number.isFinite(saved) && saved > 0 ? Math.floor(saved) : 0;
+    } catch {
+      return 0;
+    }
+  });
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [authLimitNotice, setAuthLimitNotice] = useState<string | null>(null);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [guestNoticeDismissed, setGuestNoticeDismissed] = useState(false);
+  const [hasRegisteredOnDevice, setHasRegisteredOnDevice] = useState<boolean>(
+    () => {
+      try {
+        return localStorage.getItem('jhon_registered_user_done_v1') === '1';
+      } catch {
+        return false;
+      }
+    },
+  );
   const [adminModalOpen, setAdminModalOpen] = useState(false);
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const [adminToken, setAdminToken] = useState<string | null>(null);
@@ -211,25 +238,29 @@ export default function App() {
   const mediaCmdSeqRef = useRef(0);
   const pwaInstall = usePWAInstall();
 
-  const handleOpenMediaMode = useCallback((targetMode: MediaMode) => {
-    mediaCmdSeqRef.current += 1;
-    setIncomingMediaCommand({
-      seq: mediaCmdSeqRef.current,
-      payload: {
-        mode: targetMode,
-        action: 'play',
-        query:
-          targetMode === 'tv'
-            ? 'CNN Brasil'
-            : targetMode === 'radio'
-              ? 'Brasil FM'
-              : 'Top Brasil',
-        autoPlay: true,
-      },
-    });
-    setWorkspaceOpen(false);
-    setMediaPlayerOpen(true);
-  }, []);
+  const handleOpenMediaMode = useCallback(
+    (targetMode: MediaMode, customQuery?: string) => {
+      mediaCmdSeqRef.current += 1;
+      setIncomingMediaCommand({
+        seq: mediaCmdSeqRef.current,
+        payload: {
+          mode: targetMode,
+          action: 'play',
+          query:
+            customQuery?.trim() ||
+            (targetMode === 'tv'
+              ? 'CNN Brasil'
+              : targetMode === 'radio'
+                ? 'Brasil FM'
+                : 'Top Brasil'),
+          autoPlay: true,
+        },
+      });
+      setWorkspaceOpen(false);
+      setMediaPlayerOpen(true);
+    },
+    [],
+  );
 
   useEffect(() => {
     try {
@@ -239,14 +270,20 @@ export default function App() {
     }
   }, []);
 
+  const isRegisteredUser = Boolean(isAuthorizedUser(user) && userProfile);
   const isOwnerAdmin = isAuthorizedUser(user) && isOwnerAdminEmail(user.email);
   const isPackageUnlocked = Boolean(
     isOwnerAdmin || adminUnlocked || platformUser?.managementPackageUnlocked,
   );
-  const searchesUsed = platformUser?.searchCount ?? localSearchCount;
+  const maxFreeSearches = platformConfig.maxFreeSearches || 50;
+  const guestMaxSearches = Math.max(1, Math.floor(maxFreeSearches * 0.8));
+  const searchesUsed = isRegisteredUser
+    ? (platformUser?.searchCount ?? 0)
+    : localSearchCount;
 
   const messagesRef = useRef<ConversationMessage[]>([]);
   const userRef = useRef<User | null>(null);
+  const userProfileRef = useRef<UserProfile | null>(null);
   const userLocationRef = useRef<{ lat: number; lng: number } | null>(null);
   const speakerEnabledRef = useRef<boolean>(true);
   const platformConfigRef = useRef<PlatformConfig>(platformConfig);
@@ -279,6 +316,20 @@ export default function App() {
   }, [user]);
 
   useEffect(() => {
+    userProfileRef.current = userProfile;
+    if (isAuthorizedUser(user) && userProfile) {
+      setHasRegisteredOnDevice(true);
+      setAuthModalOpen(false);
+      setAuthLimitNotice(null);
+      try {
+        localStorage.setItem('jhon_registered_user_done_v1', '1');
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [user, userProfile]);
+
+  useEffect(() => {
     userLocationRef.current = userLocation;
   }, [userLocation]);
 
@@ -304,7 +355,14 @@ export default function App() {
 
   useEffect(() => {
     localSearchCountRef.current = localSearchCount;
-  }, [localSearchCount]);
+    if (!isRegisteredUser) {
+      try {
+        localStorage.setItem('jhon_guest_usage_count', String(localSearchCount));
+      } catch {
+        // Ignore storage error
+      }
+    }
+  }, [localSearchCount, isRegisteredUser]);
 
   // Listen to Tier 1/Tier 2 Google Maps Platform quota exceeded events & fetch config
   useEffect(() => {
@@ -708,21 +766,36 @@ export default function App() {
     if (isPackageUnlockedRef.current) {
       return true;
     }
-    const used =
-      platformUserRef.current?.searchCount ?? localSearchCountRef.current;
+    const registered = Boolean(
+      isAuthorizedUser(userRef.current) && userProfileRef.current,
+    );
     const maxFree = platformConfigRef.current.maxFreeSearches || 50;
-    if (used >= maxFree) {
+    const guestMax = Math.max(1, Math.floor(maxFree * 0.8));
+    const used = registered
+      ? (platformUserRef.current?.searchCount ?? 0)
+      : localSearchCountRef.current;
+
+    if (!registered && used >= guestMax) {
+      setAuthLimitNotice(
+        `Limite de 80% sem login atingido (${used}/${guestMax} tarefas). Faça login com seu e-mail e conclua o cadastro para passar a ter 100% de uso na plataforma (até ${maxFree} tarefas)!`,
+      );
+      setAuthModalOpen(true);
+      return false;
+    }
+
+    if (registered && used >= maxFree) {
       setPaywallReason('search_limit');
       setPaywallOpen(true);
       return false;
     }
+
     const nextCount = used + 1;
-    setLocalSearchCount(nextCount);
-    const u = userRef.current;
-    if (isAuthorizedUser(u)) {
-      void incrementPlatformUserSearchCount(u.uid, nextCount).catch((err) =>
-        console.error('Erro ao registrar contagem de pesquisa:', err),
+    if (registered && isAuthorizedUser(userRef.current)) {
+      void incrementPlatformUserSearchCount(userRef.current.uid, nextCount).catch(
+        (err) => console.error('Erro ao registrar contagem de pesquisa:', err),
       );
+    } else {
+      setLocalSearchCount(nextCount);
     }
     return true;
   }, []);
@@ -1175,10 +1248,23 @@ export default function App() {
         return;
       }
       if (!isPackageUnlockedRef.current) {
-        const used =
-          platformUserRef.current?.searchCount ?? localSearchCountRef.current;
+        const registered = Boolean(
+          isAuthorizedUser(userRef.current) && userProfileRef.current,
+        );
         const maxFree = platformConfigRef.current.maxFreeSearches || 50;
-        if (used >= maxFree) {
+        const guestMax = Math.max(1, Math.floor(maxFree * 0.8));
+        const used = registered
+          ? (platformUserRef.current?.searchCount ?? 0)
+          : localSearchCountRef.current;
+
+        if (!registered && used >= guestMax) {
+          setAuthLimitNotice(
+            `Limite de 80% sem login atingido (${used}/${guestMax} tarefas). Faça login com seu e-mail e cadastre-se para liberar 100% de uso na plataforma!`,
+          );
+          setAuthModalOpen(true);
+          return;
+        }
+        if (registered && used >= maxFree) {
           setPaywallReason('search_limit');
           setPaywallOpen(true);
           return;
@@ -1388,11 +1474,12 @@ export default function App() {
   );
 
   const hasReachedSearchLimit = Boolean(
-    !isPackageUnlocked &&
+    isRegisteredUser &&
+      !isPackageUnlocked &&
       !isThinking &&
       !isSpeaking &&
       turnPhase === 'idle' &&
-      searchesUsed >= (platformConfig.maxFreeSearches || 50),
+      searchesUsed >= maxFreeSearches,
   );
 
   // Derive Jhon visual activity state & strict turn-taking gate
@@ -1400,11 +1487,19 @@ export default function App() {
   const [micActiveFlag, setMicActiveFlag] = useState(true);
   const [introVideoActive, setIntroVideoActive] = useState(false);
   const [introVideoForceMinSeq, setIntroVideoForceMinSeq] = useState(0);
+  const needsProfileCompletion = Boolean(
+    authChecked &&
+      !standaloneSiteId &&
+      isAuthorizedUser(user) &&
+      !profileLoading &&
+      !userProfile,
+  );
+  const showAuthModal = Boolean(
+    !standaloneSiteId && (authModalOpen || needsProfileCompletion),
+  );
   const modalBlockingMainMic =
     adminModalOpen ||
-    (authChecked &&
-      !standaloneSiteId &&
-      (!isAuthorizedUser(user) || (!profileLoading && !userProfile))) ||
+    showAuthModal ||
     hasReachedSearchLimit ||
     paywallOpen ||
     Boolean(
@@ -1743,16 +1838,15 @@ export default function App() {
     );
   }
 
-  const needsRegistration =
-    authChecked &&
-    !standaloneSiteId &&
-    (!isAuthorizedUser(user) || (!profileLoading && !userProfile));
-
   const isUserBlocked = Boolean(
     isAuthorizedUser(user) &&
       platformUser?.isBlocked &&
       !adminUnlocked &&
       !isOwnerAdmin,
+  );
+  const guestUsagePercent = Math.min(
+    80,
+    Math.round((searchesUsed / maxFreeSearches) * 100),
   );
 
   const effectiveSettings: HologramSettings = {
@@ -1843,31 +1937,154 @@ export default function App() {
           {/* Top-Left Password-Gated PWA App Installer with Slow-Blinking Notification */}
           <PWAInstallButton
             pwaInstall={pwaInstall}
-            isRegistered={Boolean(isAuthorizedUser(user) && userProfile)}
+            isRegistered={isRegisteredUser}
             variant="floating-top-left"
+            onRequestRegister={() => {
+              setAuthLimitNotice(null);
+              setAuthModalOpen(true);
+            }}
           />
 
-          {/* Top-Left Quick Access Bar for TV ao Vivo & Rádio */}
+          {/* Top-Left Quick Menu, Enlarged Live Rotating Mini-TV Showcase & New-User Notification */}
           {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
-            <div className="fixed top-[60px] left-4 z-20 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => handleOpenMediaMode('tv')}
-                aria-label="Abrir TV ao Vivo"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-[#070d1c]/90 hover:bg-sky-500/25 border border-sky-400/45 text-xs font-semibold text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
-              >
-                <Tv className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                <span>TV ao Vivo</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => handleOpenMediaMode('radio')}
-                aria-label="Abrir Rádio e Música"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-[#070d1c]/90 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
-              >
-                <Radio className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                <span>Rádio</span>
-              </button>
+            <div className="fixed top-[60px] left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100vw-200px)] sm:max-w-[540px]">
+                <button
+                  type="button"
+                  onClick={() => handleOpenMediaMode('radio')}
+                  aria-label="Abrir Rádio e Música"
+                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-[#070d1c]/90 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+                >
+                  <Radio className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                  <span>Rádio</span>
+                </button>
+
+                {!isRegisteredUser ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthLimitNotice(null);
+                      setAuthModalOpen(true);
+                    }}
+                    aria-label="Fazer login com e-mail para liberar 100% da plataforma"
+                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/55 text-xs font-semibold text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.28)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                    <span>Entrar E-mail</span>
+                    <span className="px-1.5 py-0.5 rounded bg-sky-400/25 text-[10px] font-bold text-sky-100">
+                      100%
+                    </span>
+                  </button>
+                ) : (
+                  <div className="relative">
+                    <button
+                      type="button"
+                      onClick={() => setAccountMenuOpen((o) => !o)}
+                      aria-expanded={accountMenuOpen}
+                      aria-label="Menu da conta conectada"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <UserCheck className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                      <span className="max-w-[95px] truncate">
+                        {(userProfile?.displayName || user?.displayName || 'Conta').split(' ')[0]}
+                      </span>
+                      <span className="px-1.5 py-0.5 rounded bg-emerald-400/25 text-[10px] font-bold text-emerald-100">
+                        100%
+                      </span>
+                      <ChevronDown className="w-3 h-3 opacity-80" aria-hidden="true" />
+                    </button>
+
+                    {accountMenuOpen && (
+                      <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-sky-400/35 bg-[#070d1c]/96 p-3 shadow-2xl backdrop-blur-md space-y-2.5 z-30">
+                        <div className="text-[11px] space-y-0.5 border-b border-white/10 pb-2">
+                          <p className="font-semibold text-white truncate">
+                            {userProfile?.displayName || user?.displayName}
+                          </p>
+                          <p className="font-mono text-[10px] text-slate-400 truncate">
+                            {user?.email}
+                          </p>
+                          <p className="text-[10px] text-emerald-300 font-medium pt-0.5">
+                            {isPackageUnlocked
+                              ? 'Acesso 100% Ilimitado Liberado'
+                              : `Uso 100% ativo: ${searchesUsed}/${maxFreeSearches} tarefas`}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            setWorkspaceOpen(true);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-xs text-sky-100 font-medium text-left transition-colors"
+                        >
+                          Abrir Painel e Sites
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAccountMenuOpen(false);
+                            void handleSignOut();
+                          }}
+                          className="w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs text-rose-200 font-medium transition-colors"
+                        >
+                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Sair da conta</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Enlarged Live TV, Films, Jornal, Videos & Music Mini Showcase (rotates every 10s randomly) */}
+              <div className="pointer-events-auto">
+                <FloatingTvShowcaseWidget
+                  hidden={Boolean(mediaPlayerOpen || workspaceOpen || modalBlockingMainMic)}
+                  onSelectChannel={(mode, query) => {
+                    handleOpenMediaMode(mode, query);
+                  }}
+                />
+              </div>
+
+              {/* New-User Notification ONLY (hidden permanently once registered on this account/device) */}
+              {authChecked &&
+                !isRegisteredUser &&
+                !hasRegisteredOnDevice &&
+                !guestNoticeDismissed && (
+                  <div
+                    role="region"
+                    aria-label="Aviso para novos usuários"
+                    className="pointer-events-auto w-[186px] sm:w-[258px] rounded-xl border border-amber-400/45 bg-[#070d1c]/94 px-2.5 py-2 shadow-[0_10px_28px_rgba(2,6,23,0.72)] backdrop-blur-md space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200">
+                        <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                        <span>Novo usuário • 80% ({guestUsagePercent}%)</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setGuestNoticeDismissed(true)}
+                        aria-label="Fechar aviso"
+                        className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <p className="text-[10px] leading-snug text-slate-200">
+                      Sem login seu uso fica limitado a <strong>80%</strong> ({searchesUsed}/{guestMaxSearches}). Faça login com e-mail e cadastre-se para liberar <strong>100%</strong>!
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAuthLimitNotice(null);
+                        setAuthModalOpen(true);
+                      }}
+                      className="w-full py-1 px-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[10px] transition-colors"
+                    >
+                      Cadastrar E-mail (Liberar 100%)
+                    </button>
+                  </div>
+                )}
             </div>
           )}
 
@@ -1942,7 +2159,7 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[250px] ${
+              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[170px] sm:max-w-[250px] ${
                 !micEnabled
                   ? 'bg-[#070d1c]/90 border-white/15 text-slate-300'
                   : micPaused || isTurnBusy
@@ -2296,6 +2513,10 @@ export default function App() {
           onSelectPublishedSite={handleSelectPublishedSite}
           onDeletePublishedSite={handleDeletePublishedSite}
           onConnectGoogle={handleConnectGoogle}
+          onOpenLoginModal={() => {
+            setAuthLimitNotice(null);
+            setAuthModalOpen(true);
+          }}
           onSendTextCommand={processUserPrompt}
           onRestoreBackup={handleRestoreBackup}
           platformConfig={platformConfig}
@@ -2313,12 +2534,21 @@ export default function App() {
           onOpenMedia={handleOpenMediaMode}
         />
 
-        {/* Mandatory Google Sign-In & Firebase User Registration Modal */}
+        {/* On-Demand Email Login & Firebase User Registration Modal (Unlocks 100%) */}
         <AuthRegistrationModal
-          open={needsRegistration}
+          open={showAuthModal}
           user={user}
           existingProfile={userProfile}
           authError={authError}
+          limitNotice={authLimitNotice}
+          onClose={
+            needsProfileCompletion
+              ? undefined
+              : () => {
+                  setAuthModalOpen(false);
+                  setAuthLimitNotice(null);
+                }
+          }
           onConnectGoogle={handleConnectGoogle}
           onSaveProfile={handleSaveRegistrationProfile}
         />
