@@ -2121,12 +2121,26 @@ export default function App() {
             className="hidden"
           />
 
-          {/* Icon-only Controls at Bottom Center (zero text on main robot screen) */}
-          <div className="absolute bottom-7 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 sm:gap-3.5">
+          {/* Organized Left-Side Vertical Menu Dock (moved from bottom base, beside GPS Tourism) */}
+          <nav
+            aria-label="Menu rápido lateral esquerdo"
+            className="absolute bottom-2.5 left-2 sm:bottom-5 sm:left-4 z-20 flex flex-col items-center gap-1.5 sm:gap-2 p-1.5 rounded-2xl bg-[#070d1c]/80 border border-sky-400/25 backdrop-blur-md shadow-[0_0_24px_rgba(2,6,23,0.65)]"
+          >
             <button
               type="button"
               onClick={handlePrimaryMicClick}
               aria-pressed={micEnabled && !micStandby && !micPaused}
+              title={
+                !micEnabled
+                  ? 'Ativar microfone manualmente'
+                  : micPaused || isTurnBusy
+                    ? 'Microfone pausado durante resposta'
+                    : micStandby
+                      ? 'Reativar microfone'
+                      : micReady
+                        ? 'Desativar microfone'
+                        : 'Permitir e ativar microfone'
+              }
               aria-label={
                 !micEnabled
                   ? 'Ativar microfone manualmente'
@@ -2138,7 +2152,7 @@ export default function App() {
                         ? 'Desativar microfone manualmente'
                         : 'Permitir e ativar microfone'
               }
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 micEnabled
                   ? micPaused || isTurnBusy || micStandby
                     ? 'bg-[#070d1c]/88 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_18px_rgba(251,191,36,0.28)]'
@@ -2151,9 +2165,9 @@ export default function App() {
               }`}
             >
               {micEnabled && !micStandby && !micPaused && !isTurnBusy ? (
-                <Mic className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                <Mic className="w-5 h-5" aria-hidden="true" />
               ) : (
-                <MicOff className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                <MicOff className="w-5 h-5" aria-hidden="true" />
               )}
             </button>
 
@@ -2161,12 +2175,13 @@ export default function App() {
               type="button"
               onClick={toggleSpeaker}
               aria-pressed={speakerEnabled}
+              title={speakerEnabled ? 'Desativar alto-falante' : 'Ativar alto-falante'}
               aria-label={
                 speakerEnabled
                   ? 'Desativar alto-falante'
                   : 'Ativar alto-falante'
               }
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 speakerEnabled
                   ? isSpeaking
                     ? 'bg-sky-400/25 border-sky-300 text-white scale-105 shadow-[0_0_26px_rgba(56,189,248,0.55)]'
@@ -2175,23 +2190,24 @@ export default function App() {
               }`}
             >
               {speakerEnabled ? (
-                <Volume2 className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                <Volume2 className="w-5 h-5" aria-hidden="true" />
               ) : (
-                <VolumeX className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                <VolumeX className="w-5 h-5" aria-hidden="true" />
               )}
             </button>
 
             <button
               type="button"
               onClick={() => mediaInputRef.current?.click()}
+              title="Inserir foto ou vídeo"
               aria-label="Inserir foto ou vídeo para editar"
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 uploadedMedia
                   ? 'bg-sky-400/20 border-sky-300 text-sky-200 shadow-[0_0_20px_rgba(56,189,248,0.35)]'
                   : 'bg-[#070d1c]/88 border-sky-400/40 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.22)]'
               }`}
             >
-              <ImagePlus className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+              <ImagePlus className="w-5 h-5" aria-hidden="true" />
             </button>
 
             <button
@@ -2200,13 +2216,13 @@ export default function App() {
               aria-pressed={mediaPlayerOpen}
               aria-label="Abrir Rádio e Música"
               title="Rádio & Música"
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 mediaPlayerOpen
                   ? 'bg-emerald-400/25 border-emerald-300 text-white shadow-[0_0_22px_rgba(16,185,129,0.45)]'
                   : 'bg-[#070d1c]/88 border-emerald-400/40 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_18px_rgba(16,185,129,0.2)]'
               }`}
             >
-              <Radio className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+              <Radio className="w-5 h-5" aria-hidden="true" />
             </button>
 
             <button
@@ -2215,29 +2231,30 @@ export default function App() {
               aria-pressed={mediaPlayerOpen}
               aria-label="Abrir TV ao Vivo"
               title="TV ao Vivo"
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 mediaPlayerOpen
                   ? 'bg-sky-400/25 border-sky-300 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)]'
                   : 'bg-[#070d1c]/88 border-sky-400/40 text-sky-300 hover:border-sky-300 hover:text-white shadow-[0_0_18px_rgba(56,189,248,0.2)]'
               }`}
             >
-              <Tv className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+              <Tv className="w-5 h-5" aria-hidden="true" />
             </button>
 
             <button
               type="button"
               onClick={() => setWorkspaceOpen((o) => !o)}
               aria-pressed={workspaceOpen}
+              title="Painel, GPS, Fotos e Modelos"
               aria-label="Abrir terminal flutuante e modelos"
-              className={`w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
                 workspaceOpen
                   ? 'bg-sky-400/25 border-sky-300 text-white shadow-[0_0_22px_rgba(56,189,248,0.45)]'
                   : 'bg-[#070d1c]/88 border-white/20 text-slate-300 hover:border-sky-300 hover:text-white'
               }`}
             >
-              <Terminal className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+              <Terminal className="w-5 h-5" aria-hidden="true" />
             </button>
-          </div>
+          </nav>
         </div>
 
         {/* Floating Terminal / Templates / Admin / GPS / City Photos / Photo & Video Studio / Locked Bank / Mini Jhon */}

@@ -183,7 +183,7 @@ export function FloatingSmartTips({
         type="button"
         onClick={() => setMinimized(false)}
         aria-label={`Mostrar barra rolante de dicas de ${robotName}`}
-        className="fixed bottom-20 left-2.5 sm:bottom-6 sm:left-5 z-10 inline-flex items-center gap-2 px-3 py-2 rounded-full bg-transparent hover:bg-sky-500/15 border border-sky-400/35 text-xs font-medium text-sky-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] transition-colors"
+        className="fixed bottom-[310px] left-2 md:bottom-5 md:left-[86px] z-10 inline-flex items-center gap-2 px-3 py-2 rounded-full bg-transparent hover:bg-sky-500/15 border border-sky-400/35 text-xs font-medium text-sky-100 drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)] transition-colors"
       >
         <Sparkles className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
         <span>Dicas ao vivo</span>
@@ -196,7 +196,7 @@ export function FloatingSmartTips({
   return (
     <aside
       aria-label={`Barra rolante interativa de ${robotName}`}
-      className="fixed bottom-[340px] left-2.5 sm:bottom-6 sm:left-5 z-10 w-[235px] sm:w-[305px] h-[155px] sm:h-[260px] flex flex-col rounded-2xl bg-transparent border border-sky-400/20 overflow-hidden text-left"
+      className="fixed bottom-[310px] left-2 md:bottom-5 md:left-[86px] z-10 w-[228px] md:w-[270px] lg:w-[295px] h-[142px] md:h-[248px] flex flex-col rounded-2xl bg-transparent border border-sky-400/20 overflow-hidden text-left"
     >
       {/* Header */}
       <div className="flex items-center justify-between gap-2 px-3 py-2 border-b border-white/10 bg-transparent shrink-0">
