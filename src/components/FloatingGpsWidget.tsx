@@ -303,7 +303,7 @@ export function FloatingGpsWidget({
         type="button"
         onClick={() => setExpanded(true)}
         aria-label="Abrir GPS 3D de turismo"
-        className="fixed bottom-2 right-2 sm:bottom-2.5 sm:right-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#060c1a]/95 hover:bg-emerald-500/20 border border-emerald-400/45 text-xs font-medium text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.28)] transition-colors"
+        className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#060c1a]/95 hover:bg-emerald-500/20 border border-emerald-400/45 text-xs font-medium text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.28)] transition-colors"
       >
         <Compass className="w-4 h-4 text-emerald-300" aria-hidden="true" />
         <span>GPS 3D • Turismo</span>
@@ -319,10 +319,10 @@ export function FloatingGpsWidget({
   return (
     <aside
       aria-label="GPS 3D de Pontos Turísticos no Rodapé"
-      className="fixed bottom-2 right-2 sm:bottom-2.5 sm:right-4 z-20 w-[258px] sm:w-[295px] flex flex-col rounded-2xl bg-[#060c1a]/95 border border-emerald-400/35 shadow-[0_0_28px_rgba(16,185,129,0.22)] overflow-hidden text-left"
+      className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-20 w-[248px] sm:w-[288px] flex flex-col rounded-2xl bg-[#060c1a]/95 border border-emerald-400/35 shadow-[0_0_28px_rgba(16,185,129,0.22)] overflow-hidden text-left"
     >
       {/* Compact Header (No backdrop-blur and no pulsating dots over WebGL) */}
-      <div className="flex items-center justify-between gap-1.5 px-3 py-2 border-b border-white/10 bg-[#040814]">
+      <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-white/10 bg-[#040814]">
         <div className="flex items-center gap-1.5 min-w-0 text-[11px] font-semibold text-emerald-200">
           <Compass className="w-3.5 h-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
           <span className="truncate">GPS 3D • Pontos Turísticos</span>
@@ -399,19 +399,19 @@ export function FloatingGpsWidget({
       </div>
 
       {/* Active Tourist Spot Card + Search */}
-      <div className="p-2.5 space-y-2 bg-[#060c1a]">
+      <div className="p-2 space-y-1.5 bg-[#060c1a]">
         {activeSpot ? (
-          <div className="rounded-xl border border-amber-400/30 bg-[#0b1326] p-2 space-y-1.5">
+          <div className="rounded-xl border border-amber-400/30 bg-[#0b1326] p-1.5 space-y-1">
             <div className="flex items-start gap-2">
               {activeSpot.photoUri ? (
                 <img
                   src={activeSpot.photoUri}
                   alt={activeSpot.name}
-                  className="w-11 h-11 rounded-lg object-cover border border-white/10 shrink-0"
+                  className="w-10 h-10 rounded-lg object-cover border border-white/10 shrink-0"
                   loading="lazy"
                 />
               ) : (
-                <div className="w-11 h-11 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
+                <div className="w-10 h-10 rounded-lg bg-amber-500/15 border border-amber-400/30 flex items-center justify-center shrink-0">
                   <MapPin className="w-4 h-4 text-amber-300" aria-hidden="true" />
                 </div>
               )}
@@ -508,13 +508,13 @@ export function FloatingGpsWidget({
                 setStatusError(null);
               }}
               placeholder="Cidade, turismo ou GPS..."
-              className="w-full h-8 pl-7 pr-2 rounded-lg bg-[#040814] border border-white/15 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/60"
+              className="w-full h-7 pl-7 pr-2 rounded-lg bg-[#040814] border border-white/15 text-[11px] text-white placeholder:text-slate-500 focus:outline-none focus:border-emerald-400/60"
             />
           </div>
           <button
             type="submit"
             disabled={searching || !query.trim()}
-            className="h-8 px-2.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-[11px] font-semibold text-white transition-colors"
+            className="h-7 px-2.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-[11px] font-semibold text-white transition-colors"
           >
             {searching ? '...' : 'Ir'}
           </button>

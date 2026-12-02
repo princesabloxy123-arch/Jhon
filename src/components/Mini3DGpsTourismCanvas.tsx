@@ -710,7 +710,7 @@ export function Mini3DGpsTourismCanvas({
 
   if (webglFallback) {
     return (
-      <div className="w-full h-[132px] bg-[#040916] flex items-center justify-center text-[11px] text-sky-300 px-3 text-center">
+      <div className="w-full h-[104px] sm:h-[112px] bg-[#040916] flex items-center justify-center text-[11px] text-sky-300 px-3 text-center">
         Radar GPS 3D indisponível neste dispositivo. Use os controles abaixo para abrir o mapa.
       </div>
     );
@@ -720,7 +720,7 @@ export function Mini3DGpsTourismCanvas({
     <div
       ref={mountRef}
       aria-label="Globo GPS 3D interativo de pontos turísticos"
-      className="relative w-full h-[132px] bg-[#040916] cursor-grab active:cursor-grabbing select-none"
+      className="relative w-full h-[104px] sm:h-[112px] bg-[#040916] cursor-grab active:cursor-grabbing select-none"
     />
   );
 }

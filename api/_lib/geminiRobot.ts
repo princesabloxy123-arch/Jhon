@@ -722,11 +722,19 @@ export async function runRobotMindStream(
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
-    const explicitLinksOrder =
-      /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+    const customProhibited =
+      /\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|nao quero que abra|so responde|so fala)\b/.test(
         rawIntentCheck,
       );
-    if (customRes.htmlContent) {
+    const customHasOrder =
+      !customProhibited &&
+      /\b(abre|abrir|abra|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|mostra|mostrar|mostre)\b/.test(
+        rawIntentCheck,
+      );
+    const explicitLinksOrder =
+      customHasOrder &&
+      /\b(links|link|painel|aba|terminal|pesquisa)\b/.test(rawIntentCheck);
+    if (customRes.htmlContent && customHasOrder) {
       workspaceArtifact = {
         title: `Projeto ${effectiveName}`,
         mode: 'preview',
@@ -736,7 +744,7 @@ export async function runRobotMindStream(
         links: customRes.links,
       };
       action = 'open_workspace';
-    } else if (customRes.citySearchResult) {
+    } else if (customRes.citySearchResult && customHasOrder) {
       action = 'open_photos';
     } else if (customRes.links.length > 0 && explicitLinksOrder) {
       workspaceArtifact = {
@@ -1039,17 +1047,26 @@ Ouça o áudio completo abaixo com máxima atenção.
         .toLowerCase()
         .normalize('NFD')
         .replace(/[\u0300-\u036f]/g, '');
-      const sidekickLinksOrdered =
-        /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+      const sidekickProhibited =
+        /\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|nao quero que abra|so responde|so fala)\b/.test(
           sidekickIntentNorm,
         );
-      let sidekickAction: ThinkResult['action'] = sidekickWinner.htmlContent
-        ? 'open_workspace'
-        : sidekickWinner.citySearchResult
-          ? 'open_photos'
-          : sidekickWinner.links.length > 0 && sidekickLinksOrdered
-            ? 'open_workspace'
-            : null;
+      const sidekickHasOrder =
+        !sidekickProhibited &&
+        /\b(abre|abrir|abra|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|mostra|mostrar|mostre)\b/.test(
+          sidekickIntentNorm,
+        );
+      const sidekickLinksOrdered =
+        sidekickHasOrder &&
+        /\b(links|link|painel|aba|terminal|pesquisa)\b/.test(sidekickIntentNorm);
+      let sidekickAction: ThinkResult['action'] =
+        sidekickWinner.htmlContent && sidekickHasOrder
+          ? 'open_workspace'
+          : sidekickWinner.citySearchResult && sidekickHasOrder
+            ? 'open_photos'
+            : sidekickWinner.links.length > 0 && sidekickLinksOrdered
+              ? 'open_workspace'
+              : null;
       if (!sidekickAction) {
         const inferred = detectMediaIntentFromText(
           resolvedTranscript || effectiveMessage || partialHint || '',
@@ -1089,24 +1106,25 @@ Ouça o áudio completo abaixo com máxima atenção.
           : {}),
         replyText: sidekickWinner.text,
         audioBase64: sidekickWinner.audioBase64,
-        workspaceArtifact: sidekickWinner.htmlContent
-          ? {
-              title: `Projeto ${effectiveName}`,
-              mode: 'preview',
-              htmlContent: sidekickWinner.htmlContent,
-              codeOrTerminal: sidekickWinner.htmlContent,
-              summary: sidekickWinner.text,
-              links: sidekickWinner.links,
-            }
-          : sidekickWinner.links.length > 0 && sidekickLinksOrdered
+        workspaceArtifact:
+          sidekickWinner.htmlContent && sidekickHasOrder
             ? {
-                title: `Pesquisa Multi-API • ${effectiveName}`,
-                mode: 'links',
+                title: `Projeto ${effectiveName}`,
+                mode: 'preview',
+                htmlContent: sidekickWinner.htmlContent,
+                codeOrTerminal: sidekickWinner.htmlContent,
                 summary: sidekickWinner.text,
                 links: sidekickWinner.links,
               }
-            : null,
-        citySearchResult: sidekickWinner.citySearchResult,
+            : sidekickWinner.links.length > 0 && sidekickLinksOrdered
+              ? {
+                  title: `Pesquisa Multi-API • ${effectiveName}`,
+                  mode: 'links',
+                  summary: sidekickWinner.text,
+                  links: sidekickWinner.links,
+                }
+              : null,
+        citySearchResult: sidekickHasOrder ? sidekickWinner.citySearchResult : null,
         mediaCommand: sidekickMedia,
         links: sidekickWinner.links,
         action: sidekickAction,
