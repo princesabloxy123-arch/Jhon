@@ -16,6 +16,7 @@ import {
   resolveMediaSearch,
   type MediaCommandPayload,
 } from './mediaCatalog.js';
+import { runOpenWebApiSweep } from './openWebApiSweep.js';
 
 export type RobotSourceMode = 'gemini-api' | 'backup-kb';
 
@@ -482,7 +483,7 @@ function persistCacheSafe(): void {
 }
 
 // API Status & Auto-Redirect Router State
-const COOLDOWN_MS = 180_000; // 3 minutes before auto-probing Gemini API again
+const COOLDOWN_MS = 45_000; // 45 seconds before auto-probing Gemini API again
 let routerMode: RobotSourceMode = 'gemini-api';
 let cooldownUntilMs = 0;
 let lastErrorMsg: string | null = null;
@@ -556,7 +557,7 @@ export function getApiRouterStatus(): ApiRouterStatus {
       : `Gemini (${pool.geminiKeysCount} chave${pool.geminiKeysCount === 1 ? '' : 's'})`
     : pool.customApisCount > 0 && pool.healthyApiNodesCount > 0
       ? `Cluster Custom Ativo (${pool.healthyApiNodesCount}/${pool.customApisCount} APIs)`
-      : 'Banco 105k (Contingência)';
+      : 'Varredura Multi-API + Banco 105k';
   return {
     mode: activeMode,
     manualBankOnly: false,
@@ -845,7 +846,7 @@ export async function queryJhonBackupKb(params: {
   const norm = normalizeKbText(rawQuery);
   const tokens = tokenizeKbText(rawQuery);
 
-  // 1. Live Google Maps / Places City Photo Search (works independently of Gemini API!)
+  // 1. Live Google Maps / OpenStreetMap City Photo & GPS Place Search (independent of Gemini API!)
   const cityPhotoMatch = rawQuery.match(
     /(?:fotos?|imagens?|mostrar|ver|buscar|lugar|cidade)\s+(?:de|da|do|em|sobre)\s+([a-zA-ZÀ-ÿ0-9\s,.-]{2,80})/i,
   );
@@ -872,6 +873,37 @@ export async function queryJhonBackupKb(params: {
       };
     } catch {
       // Fallback to standard KB lookup if Places fails
+    }
+  }
+
+  const gpsPlaceMatch = rawQuery.match(
+    /(?:gps\s+(?:de|da|do|em|para)|localiza[çc][ãa]o\s+(?:de|da|do|em)|onde\s+fica|coordenadas\s+(?:de|da|do)|endere[çc]o\s+(?:de|da|do))\s+([a-zA-ZÀ-ÿ0-9\s,.-]{2,90})/i,
+  );
+  if (
+    gpsPlaceMatch?.[1]?.trim() &&
+    /\b(gps|mapa|localizac|onde fica|coordenad|enderec|rota)\b/i.test(norm)
+  ) {
+    const placeQuery = gpsPlaceMatch[1].replace(/[?!.]+$/g, '').trim();
+    try {
+      const citySearchResult = await searchCityPhotosAndPlace(
+        placeQuery,
+        params.userLocation,
+      );
+      return {
+        replyText: citySearchResult.location
+          ? `Localizei ${citySearchResult.placeName} (${citySearchResult.formattedAddress || 'no mapa'}) e abri o GPS ao vivo na aba Preview.`
+          : `Abri o GPS ao vivo para você consultar ${placeQuery}.`,
+        workspaceArtifact: null,
+        citySearchResult,
+        links: citySearchResult.googleMapsUri
+          ? [{ title: `Ver ${citySearchResult.placeName} no Maps`, uri: citySearchResult.googleMapsUri }]
+          : [],
+        action: 'open_gps',
+        activeRouter: 'multi-api-gps',
+        matchedCategory: 'GPS & Localização',
+      };
+    } catch {
+      // Continue
     }
   }
 
@@ -1017,6 +1049,59 @@ export async function queryJhonBackupKb(params: {
     }
   }
 
+  // 5b. Live Open Multi-API Sweep BEFORE 105k business matrix when the query asks for live facts / web search
+  const wantsBuildPreviewCheck =
+    /\b(crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver)\b/i.test(
+      norm,
+    ) &&
+    /\b(site|sistema|pdv|folha|ponto|loja|painel|dashboard|app|aplicativo|pagina|calculadora)\b/i.test(
+      norm,
+    );
+  const explicitLinksPanelOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/i.test(
+      norm,
+    ) &&
+    !/\b(nao abre|nao abra|nao abrir|sem abrir)\b/i.test(norm);
+  const isLiveWebFactQuery =
+    !wantsBuildPreviewCheck &&
+    /\b(pesquis|busca|buscar|procure|clima|tempo|previsao|temperatura|dolar|euro|bitcoin|btc|ethereum|cripto|cotacao|cambio|feriado|feriados|cep|ddd|quem e|quem foi|o que e|historia de|capital de|biografia|significado)\b/i.test(
+      norm,
+    );
+
+  if (isLiveWebFactQuery) {
+    const liveSweep = await runOpenWebApiSweep({
+      queryText: rawQuery,
+      userLocation: params.userLocation,
+    });
+    if (liveSweep) {
+      recordLearnedQa({
+        question: rawQuery,
+        answer: liveSweep.replyText,
+        links: liveSweep.links,
+        category: liveSweep.category,
+      });
+      return {
+        replyText: liveSweep.replyText,
+        workspaceArtifact:
+          explicitLinksPanelOrder && liveSweep.links.length > 0
+            ? {
+                title: `Varredura Multi-API • ${rawQuery.slice(0, 60)}`,
+                mode: 'links',
+                summary: liveSweep.replyText,
+                links: liveSweep.links,
+              }
+            : null,
+        links: liveSweep.links,
+        action:
+          explicitLinksPanelOrder && liveSweep.links.length > 0
+            ? 'open_workspace'
+            : null,
+        activeRouter: `multi-api-sweep:${liveSweep.providersUsed.join('+')}`,
+        matchedCategory: liveSweep.category,
+      };
+    }
+  }
+
   // 6. Check if user EXPLICITLY ordered to CREATE / BUILD a site or management system
   const wantsBuild =
     /\b(crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver)\b/i.test(
@@ -1145,7 +1230,40 @@ export async function queryJhonBackupKb(params: {
     };
   }
 
-  // 9. Helpful offline contingency response (clean, no Gemini pause/quota talk)
+  // 9. Broad Multi-API Live Web Sweep before falling back to local contingency message
+  const fallbackSweep = await runOpenWebApiSweep({
+    queryText: rawQuery,
+    userLocation: params.userLocation,
+  });
+  if (fallbackSweep) {
+    recordLearnedQa({
+      question: rawQuery,
+      answer: fallbackSweep.replyText,
+      links: fallbackSweep.links,
+      category: fallbackSweep.category,
+    });
+    return {
+      replyText: fallbackSweep.replyText,
+      workspaceArtifact:
+        explicitLinksPanelOrder && fallbackSweep.links.length > 0
+          ? {
+              title: `Varredura Multi-API • ${rawQuery.slice(0, 60)}`,
+              mode: 'links',
+              summary: fallbackSweep.replyText,
+              links: fallbackSweep.links,
+            }
+          : null,
+      links: fallbackSweep.links,
+      action:
+        explicitLinksPanelOrder && fallbackSweep.links.length > 0
+          ? 'open_workspace'
+          : null,
+      activeRouter: `multi-api-sweep:${fallbackSweep.providersUsed.join('+')}`,
+      matchedCategory: fallbackSweep.category,
+    };
+  }
+
+  // 10. Helpful offline contingency response (clean, no Gemini pause/quota talk)
   return {
     replyText: `Estou pronto no nosso banco inteligente com ${TOTAL_MATRIX_QA_COUNT.toLocaleString('pt-BR')} pesquisas e ferramentas! Sobre "${rawQuery.slice(0, 80)}", posso criar agora mesmo sistemas PDV, folha de pagamento, controle de ponto, sites com link editável, abrir o GPS ao vivo, mostrar modelos ou abrir o estúdio de foto e vídeo — basta me dizer qual opção deseja usar.`,
     workspaceArtifact: null,

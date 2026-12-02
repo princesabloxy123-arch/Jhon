@@ -104,6 +104,7 @@ interface WorkspaceDrawerProps {
   isThinking: boolean;
   uploadedMedia: UploadedMedia | null;
   mapsApiKey: string;
+  mapsQuotaExceeded?: boolean;
   userLocation: { lat: number; lng: number } | null;
   onUpdateUserLocation: (coords: { lat: number; lng: number }) => void;
   citySearch: CitySearchResult | null;
@@ -180,6 +181,7 @@ export function WorkspaceDrawer({
   isThinking,
   uploadedMedia,
   mapsApiKey,
+  mapsQuotaExceeded = false,
   userLocation,
   onUpdateUserLocation,
   citySearch,
@@ -882,6 +884,7 @@ export function WorkspaceDrawer({
             {previewSubMode === 'gps' || previewSubMode === 'photos' ? (
               <GpsMapPreview
                 mapsApiKey={mapsApiKey}
+                mapsQuotaExceeded={mapsQuotaExceeded}
                 viewMode={previewSubMode}
                 citySearch={citySearch}
                 userLocation={userLocation}

@@ -27,6 +27,7 @@ import {
   markPoolSlotSuccess,
   runCustomAiPoolFailover,
   runParallelCustomSidekick,
+  transcribeViaCustomWhisperPool,
   type CustomAiCallResult,
 } from './customAiPool.js';
 import {
@@ -354,6 +355,7 @@ function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
 
 const TRANSCRIBE_ROUTERS = [
   'gemini-3.5-transcribe',
+  'gemini-4-hydrogen',
   'gemini-3.1-flash-lite',
 ] as const;
 
@@ -387,19 +389,17 @@ export async function transcribeAudioBuffer(
   let lastError: unknown = null;
   for (const slot of orderedSlots) {
     const ai = getGeminiClient(slot.apiKey);
+    let slotAuthFailed = false;
+    let slotQuotaOnly = false;
+    let slotTransient = false;
     for (const model of TRANSCRIBE_ROUTERS) {
       const started = Date.now();
       try {
+        const thinkingCfg = getFastThinkingConfig(model);
         const response = await ai.models.generateContent({
           model,
           contents: { parts },
-          ...(model === 'gemini-3.1-flash-lite'
-            ? {
-                config: {
-                  thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
-                },
-              }
-            : {}),
+          ...(Object.keys(thinkingCfg).length > 0 ? { config: thinkingCfg } : {}),
         });
         markPoolSlotSuccess(slot.id, Date.now() - started);
         const raw = (response.text ?? '').trim();
@@ -407,12 +407,28 @@ export async function transcribeAudioBuffer(
       } catch (err) {
         lastError = err;
         const info = formatGeminiErrorMessage(err);
-        if (info.isQuota || info.isAuth) {
-          markPoolSlotCooldown(slot.id, info.message, info.isQuota ? 180_000 : 120_000);
+        if (info.isAuth) {
+          slotAuthFailed = true;
+          markPoolSlotCooldown(slot.id, info.message, 120_000);
           break;
         }
+        if (info.isQuota) slotQuotaOnly = true;
+        if (info.isTransient) slotTransient = true;
       }
     }
+    if (!slotAuthFailed && (slotQuotaOnly || slotTransient)) {
+      const msg = formatGeminiErrorMessage(lastError).message;
+      markPoolSlotCooldown(slot.id, msg, slotTransient ? 15_000 : 45_000);
+    }
+  }
+
+  // Failover audio transcription to Whisper APIs (Groq / OpenAI) if configured
+  const whisperTranscript = await transcribeViaCustomWhisperPool(
+    audioBase64,
+    safeMime,
+  );
+  if (whisperTranscript) {
+    return whisperTranscript;
   }
 
   // Failover audio transcription to configured Custom AI pool
@@ -494,6 +510,7 @@ export function formatGeminiErrorMessage(err: unknown): {
   message: string;
   isQuota: boolean;
   isAuth: boolean;
+  isTransient: boolean;
 } {
   const raw = err instanceof Error ? err.message : String(err ?? '');
   let detail = raw;
@@ -520,6 +537,23 @@ export function formatGeminiErrorMessage(err: unknown): {
     // Keep raw text
   }
 
+  const isTransient =
+    /503|UNAVAILABLE|high demand|overloaded|temporarily|try again later|ECONNRESET|ETIMEDOUT|fetch failed/i.test(
+      raw,
+    ) ||
+    /503|UNAVAILABLE|high demand|overloaded|temporarily|try again later/i.test(
+      detail,
+    );
+  if (isTransient) {
+    return {
+      isQuota: false,
+      isAuth: false,
+      isTransient: true,
+      message:
+        'Servidor Gemini com alta demanda momentânea (503). Alternando para rota reserva e Banco Jhon.',
+    };
+  }
+
   const isQuota =
     /429|RESOURCE_EXHAUSTED|quota|rate[- ]?limit|Too Many Requests/i.test(raw) ||
     /429|RESOURCE_EXHAUSTED|quota/i.test(detail);
@@ -527,8 +561,9 @@ export function formatGeminiErrorMessage(err: unknown): {
     return {
       isQuota: true,
       isAuth: false,
+      isTransient: false,
       message:
-        'Gemini indisponível no momento. O robô continua operando normalmente pelo nosso Banco de Dados.',
+        'Gemini no limite temporário no momento. O robô continua operando pelo Banco de Dados.',
     };
   }
 
@@ -539,6 +574,7 @@ export function formatGeminiErrorMessage(err: unknown): {
     return {
       isQuota: false,
       isAuth: true,
+      isTransient: false,
       message:
         'Chave de acesso não validada no momento. O robô continua operando pelo nosso Banco de Dados.',
     };
@@ -547,6 +583,7 @@ export function formatGeminiErrorMessage(err: unknown): {
   return {
     isQuota: false,
     isAuth: false,
+    isTransient: false,
     message: detail.slice(0, 320) || 'Erro ao processar inteligência de Jhon.',
   };
 }
@@ -619,6 +656,7 @@ export async function runRobotMindStream(
   const runOfflineBackupFlow = async (
     queryText: string,
     hasAudioWithoutTranscript = false,
+    audioFailureCause: 'api-overload' | 'no-audio' = 'no-audio',
   ): Promise<ThinkResult> => {
     const cleanQuery = queryText.trim();
     if (hasAudioWithoutTranscript && !cleanQuery) {
@@ -627,7 +665,9 @@ export async function runRobotMindStream(
       const noticeResult: ThinkResult = {
         transcript: 'Comando de voz',
         replyText:
-          'Não consegui ouvir sua pergunta com clareza pelo microfone. Pode falar novamente perto do microfone ou digitar sua pesquisa abaixo?',
+          audioFailureCause === 'api-overload'
+            ? 'O servidor da IA está com alta demanda ou limite temporário neste instante e não conseguiu transcrever seu áudio. Tente falar novamente em alguns segundos ou digite sua pergunta abaixo.'
+            : 'Não consegui captar fala clara pelo microfone. Fale um pouco mais perto do microfone ou digite sua pergunta abaixo.',
         audioBase64: null,
         workspaceArtifact: null,
         citySearchResult: null,
@@ -757,8 +797,9 @@ export async function runRobotMindStream(
     }
 
     let mediaCommand: MediaCommandPayload | null = null;
-    if (!workspaceArtifact && !customRes.citySearchResult) {
-      const intentText = resolvedTranscript || effectiveMessage || partialHint || '';
+    let customCityResult = customRes.citySearchResult;
+    const intentText = resolvedTranscript || effectiveMessage || partialHint || '';
+    if (!workspaceArtifact && !customCityResult) {
       const inferred = detectMediaIntentFromText(intentText);
       if (inferred) {
         mediaCommand = {
@@ -786,6 +827,56 @@ export async function runRobotMindStream(
           }
         }
         action = 'open_media';
+      } else if (customHasOrder) {
+        // Also honor explicit UI/app/GPS/Builder orders on Custom AI responses
+        if (/\b(fecha|fechar|feche|esconder|ocultar)\b.*\b(aba|painel|terminal|janela)\b/.test(rawIntentCheck)) {
+          action = 'close_workspace';
+        } else if (/\b(gps|mapa|localizac|onde fica|coordenad)\b/.test(rawIntentCheck)) {
+          const gpsPlaceMatch = intentText.match(
+            /(?:gps\s+(?:de|da|do|em|para)|localiza[çc][ãa]o\s+(?:de|da|do|em)|onde\s+fica|coordenadas\s+(?:de|da|do)|endere[çc]o\s+(?:de|da|do))\s+([a-zA-ZÀ-ÿ0-9\s,.-]{2,90})/i,
+          );
+          if (gpsPlaceMatch?.[1]?.trim()) {
+            try {
+              customCityResult = await searchCityPhotosAndPlace(
+                gpsPlaceMatch[1].replace(/[?!.]+$/g, '').trim(),
+                params.userLocation,
+              );
+            } catch {
+              // Keep open_gps
+            }
+          }
+          action = 'open_gps';
+        } else if (/\b(foto|fotos|imagem|imagens)\b/.test(rawIntentCheck)) {
+          const kbPhoto = await queryJhonBackupKb({
+            queryText: intentText,
+            robotName: effectiveName,
+            userLocation: params.userLocation,
+          });
+          if (kbPhoto.citySearchResult) {
+            customCityResult = kbPhoto.citySearchResult;
+            action = 'open_photos';
+          }
+        } else if (/\b(estudio|editor de foto|editor de video|editar foto|editar video)\b/.test(rawIntentCheck)) {
+          action = 'open_studio';
+        } else if (/\b(modelos|templates|catalogo)\b/.test(rawIntentCheck)) {
+          action = 'open_templates';
+        } else if (/\b(memoria|historico|backup|banco do jhon)\b/.test(rawIntentCheck)) {
+          action = 'open_memory';
+        } else if (
+          /\b(site|sistema|pdv|folha|ponto|loja|painel|dashboard|app|aplicativo|pagina|calculadora)\b/.test(
+            rawIntentCheck,
+          )
+        ) {
+          const kbBuild = await queryJhonBackupKb({
+            queryText: intentText,
+            robotName: effectiveName,
+            userLocation: params.userLocation,
+          });
+          if (kbBuild.workspaceArtifact) {
+            workspaceArtifact = kbBuild.workspaceArtifact;
+            action = 'open_workspace';
+          }
+        }
       }
     }
 
@@ -806,7 +897,7 @@ export async function runRobotMindStream(
       replyText: customRes.text,
       audioBase64: customRes.audioBase64,
       workspaceArtifact,
-      citySearchResult: customRes.citySearchResult,
+      citySearchResult: customCityResult,
       mediaCommand,
       links: customRes.links,
       action,
@@ -980,52 +1071,165 @@ Ouça o áudio completo abaixo com máxima atenção.
   for (const keySlot of slotsToTry) {
     const slotAi = getGeminiClient(keySlot.apiKey);
     const slotStart = Date.now();
+    let slotAuthFailed = false;
+    let slotQuotaFailed = false;
+    let slotTransientFailed = false;
+
     for (const model of orderedRouters) {
-      try {
-        await consumeStream(slotAi, model, contents, enableSearch);
-        selectedRouter = `${model} (${keySlot.label})`;
-        activeAiClient = slotAi;
-        markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
-        succeeded = true;
-        break;
-      } catch (err) {
-        lastError = err;
-        streamedReply = '';
-        collectedCalls.length = 0;
-        const errInfo = formatGeminiErrorMessage(err);
-        console.warn(`Mind stream ${keySlot.label}/${model} fallback:`, errInfo.message);
-
-        if (errInfo.isQuota || errInfo.isAuth) {
-          markPoolSlotCooldown(
-            keySlot.id,
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          await consumeStream(slotAi, model, contents, enableSearch);
+          selectedRouter = `${model} (${keySlot.label})`;
+          activeAiClient = slotAi;
+          markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+          succeeded = true;
+          break;
+        } catch (err) {
+          lastError = err;
+          streamedReply = '';
+          collectedCalls.length = 0;
+          const errInfo = formatGeminiErrorMessage(err);
+          console.warn(
+            `Mind stream ${keySlot.label}/${model} (try ${attempt + 1}) fallback:`,
             errInfo.message,
-            errInfo.isQuota ? 180_000 : 120_000,
           );
-          break; // Immediately rotate to next Gemini key or Custom API Pool
-        }
 
-        if (enableSearch) {
-          try {
-            await consumeStream(slotAi, model, contents, false);
-            selectedRouter = `${model}-backup (${keySlot.label})`;
-            activeAiClient = slotAi;
-            markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
-            succeeded = true;
+          if (errInfo.isAuth) {
+            slotAuthFailed = true;
+            markPoolSlotCooldown(keySlot.id, errInfo.message, 120_000);
             break;
-          } catch (err2) {
-            lastError = err2;
-            streamedReply = '';
-            collectedCalls.length = 0;
-            const errInfo2 = formatGeminiErrorMessage(err2);
-            if (errInfo2.isQuota || errInfo2.isAuth) {
-              markPoolSlotCooldown(keySlot.id, errInfo2.message, 180_000);
+          }
+
+          if (errInfo.isTransient && attempt === 0) {
+            slotTransientFailed = true;
+            await new Promise((r) => setTimeout(r, 260));
+            continue;
+          }
+
+          if (errInfo.isTransient) slotTransientFailed = true;
+          if (errInfo.isQuota) slotQuotaFailed = true;
+
+          if (enableSearch) {
+            try {
+              await consumeStream(slotAi, model, contents, false);
+              selectedRouter = `${model}-backup (${keySlot.label})`;
+              activeAiClient = slotAi;
+              markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+              succeeded = true;
               break;
+            } catch (err2) {
+              lastError = err2;
+              streamedReply = '';
+              collectedCalls.length = 0;
+              const errInfo2 = formatGeminiErrorMessage(err2);
+              if (errInfo2.isAuth) {
+                slotAuthFailed = true;
+                markPoolSlotCooldown(keySlot.id, errInfo2.message, 120_000);
+                break;
+              }
+              if (errInfo2.isTransient) slotTransientFailed = true;
+              if (errInfo2.isQuota) slotQuotaFailed = true;
             }
           }
+          break;
         }
       }
+      if (succeeded || slotAuthFailed) break;
     }
+
     if (succeeded) break;
+    if (!slotAuthFailed && (slotQuotaFailed || slotTransientFailed)) {
+      const msg = formatGeminiErrorMessage(lastError).message;
+      markPoolSlotCooldown(
+        keySlot.id,
+        msg,
+        slotTransientFailed && !slotQuotaFailed ? 15_000 : 45_000,
+      );
+    }
+  }
+
+  // Dedicated voice-rescue pass: if streaming audio+tools failed across models, try dedicated STT (`gemini-3.5-transcribe` -> `gemini-4-hydrogen` -> `gemini-3.1-flash-lite`)
+  if (
+    !succeeded &&
+    params.audioBase64 &&
+    !effectiveMessage &&
+    !capturedTranscript &&
+    geminiSlots.length > 0
+  ) {
+    try {
+      const rescuedText = (
+        await transcribeAudioBuffer(params.audioBase64, safeAudioMime)
+      ).trim();
+
+      if (!rescuedText) {
+        const emptyResult: ThinkResult = {
+          transcript: '',
+          replyText: '',
+          audioBase64: null,
+          workspaceArtifact: null,
+          citySearchResult: null,
+          links: [],
+          action: null,
+          timings: {
+            mindMs: Date.now() - startedAt,
+            totalMs: Date.now() - startedAt,
+          },
+        };
+        onEvent?.({ type: 'done', result: emptyResult });
+        return emptyResult;
+      }
+
+      capturedTranscript = rescuedText;
+      onEvent?.({ type: 'transcript', text: rescuedText });
+
+      // Retry Gemini as pure text using rescued transcript (lighter & avoids multimodal overload)
+      const textOnlyContents: Content[] = [
+        ...params.history.slice(-6).map((turn) => ({
+          role: turn.role === 'user' ? ('user' as const) : ('model' as const),
+          parts: [{ text: turn.text.slice(0, 800) }],
+        })),
+        {
+          role: 'user',
+          parts: [
+            {
+              text: `[Responda sempre em Português do Brasil]\n${rescuedText}`,
+            },
+          ],
+        },
+      ];
+      const textRouters = needsHeavyBuilder(rescuedText)
+        ? (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const)
+        : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
+      for (const keySlot of slotsToTry) {
+        const slotAi = getGeminiClient(keySlot.apiKey);
+        for (const model of textRouters) {
+          try {
+            await consumeStream(
+              slotAi,
+              model,
+              textOnlyContents,
+              needsWebSearch(rescuedText),
+            );
+            selectedRouter = `${model}-stt (${keySlot.label})`;
+            activeAiClient = slotAi;
+            markPoolSlotSuccess(keySlot.id, Date.now() - startedAt);
+            succeeded = true;
+            break;
+          } catch {
+            streamedReply = '';
+            collectedCalls.length = 0;
+          }
+        }
+        if (succeeded) break;
+      }
+
+      // If text Gemini is still busy/throttled, answer the rescued transcript directly from Jhon's 105k KB!
+      if (!succeeded) {
+        return runOfflineBackupFlow(rescuedText, false);
+      }
+    } catch (transcribeErr) {
+      lastError = transcribeErr;
+    }
   }
 
   if (!succeeded) {
@@ -1142,8 +1346,16 @@ Ouça o áudio completo abaixo com máxima atenção.
     if (customWinner) return customWinner;
 
     return runOfflineBackupFlow(
-      effectiveMessage || partialHint,
-      Boolean(params.audioBase64 && !effectiveMessage && !partialHint),
+      effectiveMessage || capturedTranscript || partialHint,
+      Boolean(
+        params.audioBase64 &&
+          !effectiveMessage &&
+          !capturedTranscript &&
+          !partialHint,
+      ),
+      errInfo.isTransient || errInfo.isQuota || errInfo.isAuth
+        ? 'api-overload'
+        : 'no-audio',
     );
   }
 

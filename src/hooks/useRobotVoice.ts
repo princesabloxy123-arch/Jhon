@@ -30,7 +30,7 @@ interface SpeechRecognitionLike {
   continuous: boolean;
   interimResults: boolean;
   onresult: ((ev: SpeechRecognitionEventLike) => void) | null;
-  onerror: (() => void) | null;
+  onerror: ((ev?: { error?: string }) => void) | null;
   onend: (() => void) | null;
   start: () => void;
   stop: () => void;
@@ -65,8 +65,8 @@ interface UseRobotVoiceOptions {
 
 const MIN_SPEECH_START_RMS = 0.011;
 const MIN_SPEECH_CONTINUE_RMS = 0.005;
-const BOOST_SPEECH_START_RMS = 0.0068;
-const BOOST_SPEECH_CONTINUE_RMS = 0.003;
+const BOOST_SPEECH_START_RMS = 0.0085;
+const BOOST_SPEECH_CONTINUE_RMS = 0.0036;
 const SILENCE_HANGOVER_MS = 1100;
 const MIN_UTTERANCE_MS = 520;
 const MAX_UTTERANCE_MS = 45000;
@@ -336,15 +336,23 @@ export function useRobotVoice({
         speechRecInterimRef.current = interim.trim();
       };
 
-      rec.onerror = () => {
+      let recBlocked = false;
+      rec.onerror = (ev?: { error?: string }) => {
         speechRecActiveRef.current = false;
         speechRecRef.current = null;
+        if (
+          ev?.error === 'not-allowed' ||
+          ev?.error === 'service-not-allowed'
+        ) {
+          recBlocked = true;
+        }
       };
 
       rec.onend = () => {
         speechRecActiveRef.current = false;
         speechRecRef.current = null;
         if (
+          !recBlocked &&
           micEnabledRef.current &&
           !micStandbyRef.current &&
           !micPausedRef.current &&

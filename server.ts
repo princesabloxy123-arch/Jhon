@@ -604,6 +604,14 @@ async function startServer() {
     }
   });
 
+  app.use(
+    '/assets/aistudio',
+    express.static(path.resolve(__dirname, 'public/assets/aistudio'), {
+      acceptRanges: true,
+      maxAge: '1d',
+    }),
+  );
+
   if (!isProduction) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

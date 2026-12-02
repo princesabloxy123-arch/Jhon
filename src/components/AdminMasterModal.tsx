@@ -1426,7 +1426,7 @@ export function AdminMasterModal({
                 )}
 
                 <p className="text-[11px] text-slate-400 leading-relaxed bg-[#050811] border border-white/10 rounded-lg px-3 py-2">
-                  Variáveis Vercel suportadas: <strong className="text-slate-200">GEMINI_API_KEY</strong>, <strong className="text-slate-200">GEMINI_API_KEY_1..30</strong>, <strong className="text-slate-200">CUSTOM_AI_API_KEY</strong>, <strong className="text-slate-200">CUSTOM_AI_MODEL</strong>, <strong className="text-slate-200">CUSTOM_AI_API_URL</strong>, <strong className="text-slate-200">CUSTOM_AI_API_URL_1..10</strong>, <strong className="text-slate-200">CUSTOM_AI_API_KEY_1..30</strong> e <strong className="text-slate-200">ADMIN_ACCESS_PASSCODE</strong>.
+                  Variáveis Vercel suportadas: <strong className="text-slate-200">GEMINI_API_KEY</strong>, <strong className="text-slate-200">GEMINI_API_KEY_1..30</strong>, <strong className="text-slate-200">CUSTOM_AI_API_KEY_1..30</strong>, <strong className="text-slate-200">CUSTOM_AI_API_URL_1..30</strong>, <strong className="text-slate-200">GPS_API_URL</strong>, <strong className="text-slate-200">GPS_API_URL_1..10</strong>, <strong className="text-slate-200">GPS_API_TOKEN_1..10</strong>, <strong className="text-slate-200">GOOGLE_MAPS_API_KEY_1..10</strong> e <strong className="text-slate-200">ADMIN_ACCESS_PASSCODE</strong>.
                 </p>
 
                 {probeNotice && (

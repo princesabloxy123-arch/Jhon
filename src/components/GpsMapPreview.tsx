@@ -28,6 +28,7 @@ import type { CitySearchResult } from '../types/hologram';
 
 interface GpsMapPreviewProps {
   mapsApiKey: string;
+  mapsQuotaExceeded?: boolean;
   viewMode: 'gps' | 'photos';
   citySearch: CitySearchResult | null;
   userLocation: { lat: number; lng: number } | null;
@@ -83,6 +84,7 @@ function haversineKm(
 
 export function GpsMapPreview({
   mapsApiKey,
+  mapsQuotaExceeded = false,
   viewMode,
   citySearch,
   userLocation,
@@ -96,6 +98,15 @@ export function GpsMapPreview({
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [selectedPin, setSelectedPin] = useState<'gps' | 'place' | null>(null);
+  const [localQuotaExceeded, setLocalQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setLocalQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
+
+  const effectiveQuotaExceeded = mapsQuotaExceeded || localQuotaExceeded;
 
   const [cameraProps, setCameraProps] = useState<MapCameraProps>({
     center: citySearch?.location || userLocation || DEFAULT_CENTER,
@@ -273,8 +284,8 @@ export function GpsMapPreview({
         )}
       </div>
 
-      {/* Interactive Google Map (always explicit height per CF2 + mapId DEMO_MAP_ID per CF9) */}
-      {mapsApiKey ? (
+      {/* Interactive Google Map (always explicit height per CF2 + mapId DEMO_MAP_ID per CF9, with silent OSM failover on quota) */}
+      {mapsApiKey && !effectiveQuotaExceeded ? (
         <div className="rounded-xl overflow-hidden border border-sky-400/25 bg-[#050811] w-full h-[350px] min-h-[340px]">
           <APIProvider
             apiKey={mapsApiKey}

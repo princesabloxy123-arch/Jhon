@@ -33,6 +33,7 @@ import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
 import { AuthRegistrationModal } from './components/AuthRegistrationModal';
 import { FloatingGpsWidget } from './components/FloatingGpsWidget';
+import { FloatingIntroVideoWidget } from './components/FloatingIntroVideoWidget';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { HologramCanvas } from './components/HologramCanvas';
 import {
@@ -1271,10 +1272,21 @@ export default function App() {
           },
         );
 
+        if (doneResult.apiStatus) {
+          setApiRouterStatus(doneResult.apiStatus);
+        }
+
+        const rawReply = (doneResult.replyText ?? '').trim();
+        const isSilenceReply = !rawReply || /\[?sil[eê]ncio\]?/i.test(rawReply);
         const finalTranscript = (
           doneResult.transcript ?? lastCapturedTranscript
         ).trim();
-        if (!isGenuineSpokenQuestion(finalTranscript, doneResult)) {
+        const hasGenuineTranscript = isGenuineSpokenQuestion(
+          finalTranscript,
+          doneResult,
+        );
+
+        if (isSilenceReply) {
           processStartedAtRef.current = null;
           setActiveQuestionMs(null);
           setTurnPhase('idle');
@@ -1282,7 +1294,43 @@ export default function App() {
           return;
         }
 
-        commitUserTranscript(finalTranscript);
+        // If Gemini/API was unavailable and no SpeechRecognition hint existed, throttle spoken alert (never repeat every few seconds)
+        if (doneResult.activeRouter === 'backup-kb-voice-ready') {
+          processStartedAtRef.current = null;
+          setActiveQuestionMs(null);
+          setIsThinking(false);
+          const isOverloadNotice = /alta demanda|limite tempor[áa]rio|inst[áa]vel/i.test(
+            rawReply,
+          );
+          setSideMicNotice(
+            isOverloadNotice
+              ? 'IA em alta demanda agora — fale de novo ou digite sua pergunta'
+              : 'Fale mais perto do mic ou digite sua pergunta',
+          );
+          const nowMs = Date.now();
+          const shouldSpeakNotice =
+            meta.speechDurationMs >= 850 &&
+            speakerEnabledRef.current &&
+            nowMs - lastVoiceReadySpokenAtRef.current >= 45_000;
+          if (shouldSpeakNotice) {
+            lastVoiceReadySpokenAtRef.current = nowMs;
+            setTurnPhase('speaking');
+            setIsSpeaking(true);
+            try {
+              await playAudioRef.current(null, rawReply);
+            } finally {
+              setIsSpeaking(false);
+              setTurnPhase('idle');
+            }
+          } else {
+            setTurnPhase('idle');
+          }
+          return;
+        }
+
+        if (hasGenuineTranscript) {
+          commitUserTranscript(finalTranscript);
+        }
 
         await applyThinkResponse(doneResult, activeUid, {
           skipVisualApply: appliedPreview,
@@ -1348,7 +1396,10 @@ export default function App() {
   );
 
   // Derive Jhon visual activity state & strict turn-taking gate
+  const lastVoiceReadySpokenAtRef = useRef<number>(0);
   const [micActiveFlag, setMicActiveFlag] = useState(true);
+  const [introVideoActive, setIntroVideoActive] = useState(false);
+  const [introVideoForceMinSeq, setIntroVideoForceMinSeq] = useState(0);
   const modalBlockingMainMic =
     adminModalOpen ||
     (authChecked &&
@@ -1363,7 +1414,11 @@ export default function App() {
         !isOwnerAdmin,
     );
   const isTurnBusy =
-    turnPhase !== 'idle' || isThinking || isSpeaking || modalBlockingMainMic;
+    turnPhase !== 'idle' ||
+    isThinking ||
+    isSpeaking ||
+    modalBlockingMainMic ||
+    introVideoActive;
   const activityState: RobotActivityState = isSpeaking
     ? 'speaking'
     : isThinking
@@ -1395,8 +1450,9 @@ export default function App() {
     isTurnBusy,
     apiInCooldown: Boolean(
       apiRouterStatus &&
-        !apiRouterStatus.shouldTryGemini &&
-        (apiRouterStatus.healthyApiNodesCount ?? 0) === 0,
+        (apiRouterStatus.mode === 'backup-kb' ||
+          (!apiRouterStatus.shouldTryGemini &&
+            (apiRouterStatus.healthyApiNodesCount ?? 0) === 0)),
     ),
     onSpeechCaptured: handleSpeechCaptured,
   });
@@ -1423,6 +1479,12 @@ export default function App() {
   }, []);
 
   const handleSideMicClick = useCallback(() => {
+    if (introVideoActive) {
+      setIntroVideoForceMinSeq((s) => s + 1);
+      wakeMic();
+      showSideNotice('Vídeo minimizado • Microfone liberado para pergunta');
+      return;
+    }
     if (isSpeaking) {
       stopOutputAudio();
       setIsSpeaking(false);
@@ -1445,6 +1507,7 @@ export default function App() {
     );
   }, [
     highSensitivity,
+    introVideoActive,
     isSpeaking,
     micEnabled,
     micStandby,
@@ -1455,6 +1518,12 @@ export default function App() {
   ]);
 
   const handlePrimaryMicClick = useCallback(() => {
+    if (introVideoActive) {
+      setIntroVideoForceMinSeq((s) => s + 1);
+      wakeMic();
+      showSideNotice('Vídeo minimizado • Microfone liberado para pergunta');
+      return;
+    }
     if (isSpeaking) {
       stopOutputAudio();
       setIsSpeaking(false);
@@ -1464,7 +1533,7 @@ export default function App() {
       return;
     }
     toggleMic();
-  }, [isSpeaking, showSideNotice, stopOutputAudio, toggleMic, wakeMic]);
+  }, [introVideoActive, isSpeaking, showSideNotice, stopOutputAudio, toggleMic, wakeMic]);
 
   useEffect(() => {
     setMicActiveFlag(micEnabled && micReady && !micStandby && !micPaused);
@@ -1696,24 +1765,6 @@ export default function App() {
 
   return (
     <div className="w-screen h-screen flex flex-col overflow-hidden bg-[#03050c]">
-      {/* Google Maps Demo Key Quota Banner (shown ONLY when quota exceeded) */}
-      {mapsQuotaExceeded && (
-        <div className="bg-amber-50 border-b border-amber-200 text-amber-900 px-4 py-2.5 text-xs md:text-sm text-center sticky top-0 z-50 shadow-sm shrink-0">
-          <span>
-            Google Maps Platform quota reached. If you are the app owner, visit{' '}
-            <a
-              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline font-semibold text-amber-950 hover:text-amber-800"
-            >
-              maps developer site
-            </a>{' '}
-            for instructions to update your account.
-          </span>
-        </div>
-      )}
-
       <main className="relative flex flex-1 min-h-0 overflow-hidden bg-[#03050c]">
         {/* Center / Left Holographic Robot Stage (Jhon) */}
         <div className="relative flex-1 h-full min-w-0">
@@ -1744,25 +1795,38 @@ export default function App() {
             }}
           />
 
-          {/* Bottom-Right Floating Footer GPS 3D Tourism Quick-Tab */}
-          <FloatingGpsWidget
-            hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
-            userLocation={userLocation}
-            citySearch={citySearch}
-            onUpdateUserLocation={setUserLocation}
-            onUpdateCitySearch={setCitySearch}
-            onBeforePlaceSearch={consumeSearchQuota}
-            onOpenGpsTab={() => {
-              setActiveTab('preview');
-              setPreviewSubMode('gps');
-              setWorkspaceOpen(true);
-            }}
-            onAskJhonAboutSpot={(spot) => {
-              void processUserPrompt(
-                `Me dê um resumo turístico e dicas de visitação sobre ${spot.name} (${spot.address}).`,
-              );
-            }}
-          />
+          {/* Bottom-Right Floating Stack: Mini Intro Video right above GPS 3D Tourism (behind bottom icons) */}
+          <div className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-10 flex flex-col items-end gap-1.5 pointer-events-none">
+            <FloatingIntroVideoWidget
+              src="/assets/aistudio/intro-jhon-v2.mp4"
+              poster="/assets/aistudio/intro-jhon-poster.jpg"
+              hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
+              isRobotSpeaking={Boolean(isSpeaking || isThinking)}
+              forceMinimizeSeq={introVideoForceMinSeq}
+              onActiveChange={setIntroVideoActive}
+              stacked
+            />
+
+            <FloatingGpsWidget
+              stacked
+              hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
+              userLocation={userLocation}
+              citySearch={citySearch}
+              onUpdateUserLocation={setUserLocation}
+              onUpdateCitySearch={setCitySearch}
+              onBeforePlaceSearch={consumeSearchQuota}
+              onOpenGpsTab={() => {
+                setActiveTab('preview');
+                setPreviewSubMode('gps');
+                setWorkspaceOpen(true);
+              }}
+              onAskJhonAboutSpot={(spot) => {
+                void processUserPrompt(
+                  `Me dê um resumo turístico e dicas de visitação sobre ${spot.name} (${spot.address}).`,
+                );
+              }}
+            />
+          </div>
 
           {/* Floating Music, Live Radio & Live Open TV Player */}
           <MediaRadioTvPlayer
@@ -1874,7 +1938,7 @@ export default function App() {
           ) : null}
 
           {/* Side Voice & Conflict-Free Auto-Standby Controls Beside Robot */}
-          <div className="absolute right-4 sm:right-6 top-20 sm:top-24 z-20 flex flex-col items-end gap-2.5">
+          <div className="absolute right-3 sm:right-5 top-14 sm:top-16 z-20 flex flex-col items-end gap-2">
             <div
               role="status"
               aria-live="polite"
@@ -1915,15 +1979,17 @@ export default function App() {
                       ? 'Mic principal em pausa'
                       : turnPhase === 'speaking' || isSpeaking
                         ? 'Mic desligado (Jhon falando)'
-                        : micPaused || isTurnBusy
-                          ? 'Mic pausado (Processando)'
-                          : micStandby
-                            ? 'Em repouso (sem conflito)'
-                            : isHearingSpeech
-                              ? 'Ouvindo pergunta...'
-                              : highSensitivity
-                                ? 'Só fala ativado'
-                                : 'Modo padrão'}
+                        : introVideoActive
+                          ? 'Mic pausado (Vídeo ativo)'
+                          : micPaused || isTurnBusy
+                            ? 'Mic pausado (Processando)'
+                            : micStandby
+                              ? 'Em repouso (sem conflito)'
+                              : isHearingSpeech
+                                ? 'Ouvindo pergunta...'
+                                : highSensitivity
+                                  ? 'Só fala ativado'
+                                  : 'Modo padrão'}
                 </span>
               </div>
               <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
@@ -1933,17 +1999,19 @@ export default function App() {
                     ? 'Painel Administrador usando microfone de config'
                     : turnPhase === 'speaking' || isSpeaking
                       ? 'Reativa após Jhon concluir a fala'
-                      : micPaused || isTurnBusy
-                        ? 'Processando resposta e tarefa...'
-                        : isHearingSpeech
-                          ? 'Fale sua pergunta até terminar'
-                          : sideMicNotice
-                            ? sideMicNotice
-                            : micStandby
-                              ? 'Mic liberado p/ outros apps • Toque p/ ativar'
-                              : micReady
-                                ? 'Microfone pronto para nova pergunta'
-                                : 'Toque para permitir áudio'}
+                      : introVideoActive
+                        ? 'Libera ao concluir ou minimizar vídeo'
+                        : micPaused || isTurnBusy
+                          ? 'Processando resposta e tarefa...'
+                          : isHearingSpeech
+                            ? 'Fale sua pergunta até terminar'
+                            : sideMicNotice
+                              ? sideMicNotice
+                              : micStandby
+                                ? 'Mic liberado p/ outros apps • Toque p/ ativar'
+                                : micReady
+                                  ? 'Microfone pronto para nova pergunta'
+                                  : 'Toque para permitir áudio'}
               </p>
               <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
                 {isHearingSpeech ? (
@@ -2192,6 +2260,7 @@ export default function App() {
           isThinking={isThinking}
           uploadedMedia={uploadedMedia}
           mapsApiKey={mapsApiKey}
+          mapsQuotaExceeded={mapsQuotaExceeded}
           userLocation={userLocation}
           onUpdateUserLocation={setUserLocation}
           citySearch={citySearch}

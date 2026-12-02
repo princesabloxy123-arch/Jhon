@@ -51,21 +51,42 @@ export async function probeGeminiConnection(): Promise<{
   let lastErrorMsg = '';
 
   for (const slot of geminiSlots.slice(0, 6)) {
-    const started = Date.now();
-    try {
-      const ai = getGeminiClient(slot.apiKey);
-      const res = await ai.models.generateContent({
-        model: 'gemini-3.1-flash-lite',
-        contents: 'Responda apenas: OK',
-      });
-      if ((res.text ?? '').trim()) {
-        markPoolSlotSuccess(slot.id, Date.now() - started);
-        geminiOnlineCount += 1;
+    const ai = getGeminiClient(slot.apiKey);
+    let slotOk = false;
+    let slotSawAuth = false;
+    let slotLastInfo = { message: '', isQuota: false, isTransient: false };
+
+    for (const model of ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const) {
+      const started = Date.now();
+      try {
+        const res = await ai.models.generateContent({
+          model,
+          contents: 'Responda apenas: OK',
+        });
+        if ((res.text ?? '').trim()) {
+          markPoolSlotSuccess(slot.id, Date.now() - started);
+          geminiOnlineCount += 1;
+          slotOk = true;
+          break;
+        }
+      } catch (err) {
+        const info = formatGeminiErrorMessage(err);
+        lastErrorMsg = info.message;
+        slotLastInfo = info;
+        if (info.isAuth) {
+          slotSawAuth = true;
+          markPoolSlotCooldown(slot.id, info.message, 120_000);
+          break;
+        }
       }
-    } catch (err) {
-      const info = formatGeminiErrorMessage(err);
-      lastErrorMsg = info.message;
-      markPoolSlotCooldown(slot.id, info.message, 120_000);
+    }
+
+    if (!slotOk && !slotSawAuth && slotLastInfo.message) {
+      markPoolSlotCooldown(
+        slot.id,
+        slotLastInfo.message,
+        slotLastInfo.isTransient && !slotLastInfo.isQuota ? 15_000 : 45_000,
+      );
     }
   }
 

@@ -224,14 +224,19 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
         required: false,
       },
       {
+        name: 'GPS_API_URL',
+        description: 'URL principal + slots GPS_API_URL_1..10 para suas APIs customizadas de GPS e pontos turísticos',
+        required: false,
+      },
+      {
         name: 'GPS_API_TOKEN',
-        description: 'Token exclusivo da API de busca por GPS (opcional: também aceita GPS_API_KEY, GOOGLE_GPS_API_KEY e GPS_API_URL)',
+        description: 'Token principal + GPS_API_TOKEN_1..10 (ou GPS_API_KEY_1..10) das APIs customizadas de GPS',
         required: false,
       },
       {
         name: 'GOOGLE_MAPS_API_KEY',
-        description: 'Chave do Google Maps Platform (GPS ao vivo e fotos de cidades)',
-        required: true,
+        description: 'Chave principal + GOOGLE_MAPS_API_KEY_1..10 do Google Maps Platform (failover automático + OpenStreetMap/Wikipédia)',
+        required: false,
       },
       {
         name: 'JHON_BANK_PASSCODE',

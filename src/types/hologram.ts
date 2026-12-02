@@ -84,7 +84,7 @@ export interface TouristSpotItem {
 }
 
 export interface TourismDiscoveryResult {
-  source: 'google-places' | 'openstreetmap' | 'custom-gps';
+  source: 'google-places' | 'openstreetmap' | 'custom-gps' | 'wikipedia';
   queryUsed: string;
   spots: TouristSpotItem[];
   quotaExceeded?: boolean;

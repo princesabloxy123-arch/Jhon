@@ -143,11 +143,12 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
     rawUrl: string | undefined | null,
     rawKey: string | undefined | null,
     rawModel: string | undefined | null,
+    allowKeyless = false,
   ) => {
     if (slots.length >= MAX_CUSTOM_SLOTS) return;
     const url = normalizeSafeEndpointUrl(rawUrl || undefined);
     const apiKey = (rawKey || '').trim();
-    if (!url || !apiKey) return;
+    if (!url || (!apiKey && !allowKeyless)) return;
     const model = (rawModel || '').trim() || defaultModel || 'Net';
     const sig = `${url}::${apiKey}::${model}`;
     if (seenPairs.has(sig)) return;
@@ -163,24 +164,22 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
   };
 
   // 1. Primary CUSTOM_AI_API_URL + CUSTOM_AI_API_KEY + CUSTOM_AI_MODEL
-  if (defaultUrl && defaultKey) {
-    pushCustomSlot('Custom Principal', defaultUrl, defaultKey, defaultModel);
+  if (defaultUrl) {
+    pushCustomSlot('Custom Principal', defaultUrl, defaultKey, defaultModel, true);
   }
 
   // 2. Indexed slots 1..30 (covers CUSTOM_AI_API_URL_1..10 and open _1..30)
   for (let i = 1; i <= MAX_CUSTOM_SLOTS; i++) {
-    const idxUrl =
-      process.env[`CUSTOM_AI_API_URL_${i}`]?.trim() ||
-      defaultUrl ||
-      '';
+    const rawIdxUrl = process.env[`CUSTOM_AI_API_URL_${i}`]?.trim() || '';
+    const idxUrl = rawIdxUrl || defaultUrl || '';
     const idxKey =
       process.env[`CUSTOM_AI_API_KEY_${i}`]?.trim() ||
-      (process.env[`CUSTOM_AI_API_URL_${i}`]?.trim() ? defaultKey : '');
+      (rawIdxUrl ? defaultKey : '');
     const idxModel =
       process.env[`CUSTOM_AI_MODEL_${i}`]?.trim() || defaultModel;
 
-    if (idxUrl && idxKey) {
-      pushCustomSlot(`Custom #${i}`, idxUrl, idxKey, idxModel);
+    if (rawIdxUrl || (idxUrl && idxKey)) {
+      pushCustomSlot(`Custom #${i}`, idxUrl, idxKey, idxModel, Boolean(rawIdxUrl));
     }
   }
 
@@ -193,10 +192,10 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
     const u = listUrls[i] || defaultUrl || '';
     const k = listKeys[i] || defaultKey;
     const m = listModels[i] || defaultModel;
-    pushCustomSlot(`Custom Lista #${i + 1}`, u, k, m);
+    pushCustomSlot(`Custom Lista #${i + 1}`, u, k, m, Boolean(listUrls[i]));
   }
 
-  // 4. Optional OpenAI-compatible open APIs if configured on Vercel
+  // 4. Optional OpenAI-compatible & Multi-Provider APIs if configured in environment
   pushCustomSlot(
     'OpenAI API',
     process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1/chat/completions',
@@ -210,10 +209,28 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
     process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
   );
   pushCustomSlot(
+    'Cerebras API',
+    'https://api.cerebras.ai/v1/chat/completions',
+    process.env.CEREBRAS_API_KEY,
+    process.env.CEREBRAS_MODEL || 'llama-3.3-70b',
+  );
+  pushCustomSlot(
+    'Mistral API',
+    'https://api.mistral.ai/v1/chat/completions',
+    process.env.MISTRAL_API_KEY,
+    process.env.MISTRAL_MODEL || 'mistral-small-latest',
+  );
+  pushCustomSlot(
     'OpenRouter API',
     'https://openrouter.ai/api/v1/chat/completions',
     process.env.OPENROUTER_API_KEY,
     process.env.OPENROUTER_MODEL || 'openai/gpt-4o-mini',
+  );
+  pushCustomSlot(
+    'Perplexity API',
+    'https://api.perplexity.ai/chat/completions',
+    process.env.PERPLEXITY_API_KEY,
+    process.env.PERPLEXITY_MODEL || 'sonar',
   );
   pushCustomSlot(
     'DeepSeek API',
@@ -222,10 +239,40 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
     process.env.DEEPSEEK_MODEL || 'deepseek-chat',
   );
   pushCustomSlot(
+    'Fireworks API',
+    'https://api.fireworks.ai/inference/v1/chat/completions',
+    process.env.FIREWORKS_API_KEY,
+    process.env.FIREWORKS_MODEL || 'accounts/fireworks/models/llama-v3p1-70b-instruct',
+  );
+  pushCustomSlot(
+    'SambaNova API',
+    'https://api.sambanova.ai/v1/chat/completions',
+    process.env.SAMBANOVA_API_KEY,
+    process.env.SAMBANOVA_MODEL || 'Meta-Llama-3.1-70B-Instruct',
+  );
+  pushCustomSlot(
+    'xAI Grok API',
+    'https://api.x.ai/v1/chat/completions',
+    process.env.XAI_API_KEY,
+    process.env.XAI_MODEL || 'grok-2-latest',
+  );
+  pushCustomSlot(
+    'NVIDIA NIM API',
+    'https://integrate.api.nvidia.com/v1/chat/completions',
+    process.env.NVIDIA_API_KEY,
+    process.env.NVIDIA_MODEL || 'meta/llama-3.1-70b-instruct',
+  );
+  pushCustomSlot(
     'Together API',
     'https://api.together.xyz/v1/chat/completions',
     process.env.TOGETHER_API_KEY,
     process.env.TOGETHER_MODEL || 'meta-llama/Meta-Llama-3.1-70B-Instruct-Turbo',
+  );
+  pushCustomSlot(
+    'HuggingFace Router',
+    'https://router.huggingface.co/v1/chat/completions',
+    process.env.HUGGINGFACE_API_KEY,
+    process.env.HUGGINGFACE_MODEL || 'Qwen/Qwen2.5-72B-Instruct',
   );
 
   return slots;
@@ -529,7 +576,7 @@ export async function invokeCustomAiSlot(
 
     const isStandardOpenAi =
       /\/chat\/completions\/?$/i.test(slot.url) ||
-      /api\.openai\.com|api\.groq\.com|openrouter\.ai|api\.deepseek\.com|api\.together\.xyz/i.test(
+      /api\.openai\.com|api\.groq\.com|api\.cerebras\.ai|api\.mistral\.ai|openrouter\.ai|api\.deepseek\.com|api\.perplexity\.ai|api\.fireworks\.ai|api\.sambanova\.ai|api\.x\.ai|integrate\.api\.nvidia\.com|router\.huggingface\.co|api\.together\.xyz/i.test(
         slot.url,
       );
 
@@ -562,15 +609,19 @@ export async function invokeCustomAiSlot(
           ...(params.userLocation ? { userLocation: params.userLocation } : {}),
         };
 
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'x-project-name': 'Jhon-Hologram-AI',
+    };
+    if (slot.apiKey) {
+      headers.Authorization = `Bearer ${slot.apiKey}`;
+      headers['x-api-key'] = slot.apiKey;
+    }
+
     const res = await fetch(slot.url, {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${slot.apiKey}`,
-        'x-api-key': slot.apiKey,
-        'x-project-name': 'Jhon-Hologram-AI',
-      },
+      headers,
       body: JSON.stringify(requestBody),
     });
 
@@ -662,13 +713,15 @@ export async function runCustomAiPoolFailover(params: {
   if (allSlots.length === 0) return null;
 
   const readySlots = allSlots.filter((s) => isPoolSlotReady(s.id));
-  const ordered = readySlots.length > 0 ? readySlots : allSlots;
+  const cooldownSlots = allSlots.filter((s) => !isPoolSlotReady(s.id));
+  // Try ready nodes first, then automatically sweep remaining nodes so every unlocked API is tested if 1 fails
+  const ordered = [...readySlots, ...cooldownSlots];
   const batchSize = Math.max(1, Math.min(4, params.maxWavesConcurrency ?? 3));
 
   for (let i = 0; i < ordered.length; i += batchSize) {
     const batch = ordered.slice(i, i + batchSize);
     try {
-      // Race healthy robots concurrently in this wave so the fastest live API wins immediately!
+      // Race robots concurrently in this wave so the fastest live API wins immediately!
       const winner = await Promise.any(
         batch.map((slot) =>
           invokeCustomAiSlot(slot, {
@@ -687,6 +740,69 @@ export async function runCustomAiPoolFailover(params: {
       return winner;
     } catch {
       // Wave failed; continue seamlessly to next wave of custom APIs
+    }
+  }
+
+  return null;
+}
+
+export async function transcribeViaCustomWhisperPool(
+  audioBase64: string,
+  mimeType = 'audio/webm',
+): Promise<string | null> {
+  const cleanMime = (mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
+  const ext = cleanMime.includes('mp4')
+    ? 'mp4'
+    : cleanMime.includes('ogg')
+      ? 'ogg'
+      : cleanMime.includes('wav')
+        ? 'wav'
+        : 'webm';
+
+  const whisperProviders: Array<{ url: string; key?: string; model: string }> = [
+    {
+      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
+      key: process.env.GROQ_API_KEY?.trim(),
+      model: 'whisper-large-v3-turbo',
+    },
+    {
+      url: 'https://api.openai.com/v1/audio/transcriptions',
+      key: process.env.OPENAI_API_KEY?.trim(),
+      model: 'whisper-1',
+    },
+  ];
+
+  const audioBuffer = Buffer.from(audioBase64, 'base64');
+  for (const provider of whisperProviders) {
+    if (!provider.key) continue;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 9000);
+    try {
+      const form = new FormData();
+      form.append(
+        'file',
+        new Blob([audioBuffer], { type: cleanMime }),
+        `voice.${ext}`,
+      );
+      form.append('model', provider.model);
+      form.append('language', 'pt');
+
+      const res = await fetch(provider.url, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          Authorization: `Bearer ${provider.key}`,
+        },
+        body: form,
+      });
+      if (!res.ok) continue;
+      const json = (await res.json()) as { text?: string };
+      const text = (json.text || '').trim();
+      if (text) return text;
+    } catch {
+      // Continue to next Whisper API
+    } finally {
+      clearTimeout(timer);
     }
   }
 

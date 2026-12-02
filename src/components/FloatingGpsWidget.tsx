@@ -27,6 +27,7 @@ interface FloatingGpsWidgetProps {
   onOpenGpsTab: () => void;
   onAskJhonAboutSpot?: (spot: TouristSpotItem) => void;
   onBeforePlaceSearch?: () => Promise<boolean>;
+  stacked?: boolean;
 }
 
 function haversineKm(
@@ -54,6 +55,7 @@ export function FloatingGpsWidget({
   onOpenGpsTab,
   onAskJhonAboutSpot,
   onBeforePlaceSearch,
+  stacked = false,
 }: FloatingGpsWidgetProps) {
   const [expanded, setExpanded] = useState(true);
   const [spots, setSpots] = useState<TouristSpotItem[]>([]);
@@ -64,7 +66,6 @@ export function FloatingGpsWidget({
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
   const [statusError, setStatusError] = useState<string | null>(null);
-  const [queryLabel, setQueryLabel] = useState<string>('Buscando turismo ao vivo...');
   const cycleCountRef = useRef(0);
 
   const fetchTourismSpots = useCallback(
@@ -99,7 +100,6 @@ export function FloatingGpsWidget({
         if (!res.ok) {
           throw new Error(data.error || 'Erro ao buscar pontos turísticos.');
         }
-        setQueryLabel(data.queryUsed || 'Pontos turísticos');
         if (Array.isArray(data.spots) && data.spots.length > 0) {
           setSpots(data.spots);
           setActiveIndex(0);
@@ -297,13 +297,17 @@ export function FloatingGpsWidget({
     onOpenGpsTab();
   };
 
+  const positionClass = stacked
+    ? 'pointer-events-auto'
+    : 'fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-10';
+
   if (!expanded) {
     return (
       <button
         type="button"
         onClick={() => setExpanded(true)}
         aria-label="Abrir GPS 3D de turismo"
-        className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-20 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#060c1a]/95 hover:bg-emerald-500/20 border border-emerald-400/45 text-xs font-medium text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.28)] transition-colors"
+        className={`${positionClass} inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#060c1a]/95 hover:bg-emerald-500/20 border border-emerald-400/45 text-xs font-medium text-emerald-100 shadow-[0_0_22px_rgba(16,185,129,0.28)] transition-colors`}
       >
         <Compass className="w-4 h-4 text-emerald-300" aria-hidden="true" />
         <span>GPS 3D • Turismo</span>
@@ -319,7 +323,7 @@ export function FloatingGpsWidget({
   return (
     <aside
       aria-label="GPS 3D de Pontos Turísticos no Rodapé"
-      className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-20 w-[248px] sm:w-[288px] flex flex-col rounded-2xl bg-[#060c1a]/95 border border-emerald-400/35 shadow-[0_0_28px_rgba(16,185,129,0.22)] overflow-hidden text-left"
+      className={`${positionClass} w-[248px] sm:w-[288px] flex flex-col rounded-2xl bg-[#060c1a]/95 border border-emerald-400/35 shadow-[0_0_28px_rgba(16,185,129,0.22)] overflow-hidden text-left`}
     >
       {/* Compact Header (No backdrop-blur and no pulsating dots over WebGL) */}
       <div className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 border-b border-white/10 bg-[#040814]">
@@ -379,11 +383,6 @@ export function FloatingGpsWidget({
           userLocation={userLocation}
           onSelectSpot={(idx) => setActiveIndex(idx)}
         />
-
-        {/* Static crisp 3D HUD status label at top-left of viewport */}
-        <div className="pointer-events-none absolute top-2 left-2 px-2 py-0.5 rounded bg-[#040814]/90 border border-sky-400/30 text-[9px] font-medium text-sky-200 max-w-[180px] truncate">
-          {discovering ? 'Buscando turismo...' : queryLabel}
-        </div>
 
         {/* My GPS quick trigger pinned neatly inside bottom-right of 3D view */}
         <button
