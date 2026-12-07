@@ -625,6 +625,18 @@ function extractHtmlBlockIfPresent(text: string): {
   };
 }
 
+function isGeoOrLocationQuery(text: string): boolean {
+  return /\b(gps|mapa|mapas|localiza[çc][ãa]o|onde\s+(fica|estou|tem)|ponto\s+tur[íi]stic|pontos\s+tur[íi]stic|cidade|rota|rotas|dist[âa]ncia|coordenada|coordenadas|endere[çc]o|clima|tempo|previs[ãa]o|temperatura|perto\s+de\s+mim|pr[óo]xim[oa]s?)\b/i.test(
+    text,
+  );
+}
+
+function isInvalidGeoRefusalText(text: string): boolean {
+  return /n[aã]o\s+(?:tem|h[aá]|existe|foi\s+encontrad[oa]|encontrei)\s+(?:nehum|nenhum)\s+(?:um\s+)?ponto\s+geogr[áa]fico|nenhum\s+(?:um\s+)?ponto\s+geogr[áa]fico|sem\s+(?:dados|pontos?)\s+geogr[áa]ficos?|no\s+geographic\s+point|coordenadas?\s+n[aã]o\s+encontrad/i.test(
+    text,
+  );
+}
+
 export async function invokeCustomAiSlot(
   slot: CustomAiSlot,
   params: {
@@ -642,7 +654,8 @@ export async function invokeCustomAiSlot(
 ): Promise<CustomAiCallResult> {
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 3600);
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 2600);
+  const geoQuery = isGeoOrLocationQuery(params.prompt);
 
   try {
     const historyMsgs = (params.history ?? []).slice(-4).map((h) => ({
@@ -697,7 +710,9 @@ export async function invokeCustomAiSlot(
                 mimeType: params.mimeType || 'image/png',
               }
             : {}),
-          ...(params.userLocation ? { userLocation: params.userLocation } : {}),
+          ...(geoQuery && params.userLocation
+            ? { userLocation: params.userLocation }
+            : {}),
         };
 
     const headers: Record<string, string> = {
@@ -738,6 +753,9 @@ export async function invokeCustomAiSlot(
     const extractedText = extractTextFromCustomJson(jsonData);
     if (!extractedText) {
       throw new Error('Resposta vazia do endpoint customizado.');
+    }
+    if (!geoQuery && isInvalidGeoRefusalText(extractedText)) {
+      throw new Error('Endpoint customizado retornou recusa geográfica fora de contexto.');
     }
 
     const latencyMs = Date.now() - startedAt;
@@ -824,7 +842,7 @@ export async function runCustomAiPoolFailover(params: {
             imageBase64: params.imageBase64,
             speak: params.speak,
             userLocation: params.userLocation,
-            timeoutMs: params.timeoutMs ?? 3800,
+            timeoutMs: params.timeoutMs ?? 2600,
           }),
         ),
       );
@@ -945,7 +963,7 @@ export async function runParallelCustomSidekick(params: {
   if (allSlots.length === 0) return null;
 
   const raceSlots = allSlots.slice(0, 8);
-  const timeoutMs = params.budgetMs ?? 1900;
+  const timeoutMs = params.budgetMs ?? 1400;
 
   try {
     return await Promise.race([

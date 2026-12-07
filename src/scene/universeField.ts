@@ -35,7 +35,7 @@ export function buildUniverseField(
   const root = new THREE.Group();
 
   // 1. Deep Space Nebula Sky Dome
-  const domeGeo = new THREE.SphereGeometry(68, 48, 32);
+  const domeGeo = new THREE.SphereGeometry(68, 24, 16);
   const domeMat = createNebulaDomeMaterial(
     initialNebulaDeep,
     initialNebulaHighlight,
@@ -45,9 +45,9 @@ export function buildUniverseField(
   root.add(domeMesh);
   disposables.push(domeGeo, domeMat);
 
-  // 2. Primary Spiral Galaxy & Deep Starfield (4,800 particles)
-  const totalParticles = 4800;
-  const spiralCount = 2900;
+  // 2. Primary Spiral Galaxy & Deep Starfield (2,200 lightweight particles)
+  const totalParticles = 2200;
+  const spiralCount = 1400;
 
   const positions = new Float32Array(totalParticles * 3);
   const scales = new Float32Array(totalParticles);
@@ -129,8 +129,8 @@ export function buildUniverseField(
   root.add(galaxyPoints);
   disposables.push(galaxyGeo, galaxyMat);
 
-  // 3. Secondary Counter-Tilted Stardust Vortex (1,200 particles) for 3D depth
-  const vortexCount = 1200;
+  // 3. Secondary Counter-Tilted Stardust Vortex (450 particles) for 3D depth
+  const vortexCount = 450;
   const vPos = new Float32Array(vortexCount * 3);
   const vScale = new Float32Array(vortexCount);
   const vSpeed = new Float32Array(vortexCount);

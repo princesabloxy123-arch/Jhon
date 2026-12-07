@@ -122,15 +122,14 @@ export function HologramCanvas({
     const height = container.clientHeight || window.innerHeight;
     const pixelRatio = isSoftwareGl
       ? 1
-      : Math.min(window.devicePixelRatio || 1, 2);
+      : Math.min(window.devicePixelRatio || 1, 1.35);
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.08;
     renderer.setPixelRatio(pixelRatio);
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false;
 
     container.appendChild(renderer.domElement);
 
@@ -187,18 +186,6 @@ export function HologramCanvas({
 
     const keyLight = new THREE.DirectionalLight('#f8fafc', 1.65);
     keyLight.position.set(3.2, 4.5, 4.8);
-    if (!isSoftwareGl) {
-      keyLight.castShadow = true;
-      keyLight.shadow.mapSize.set(1024, 1024);
-      keyLight.shadow.camera.near = 1;
-      keyLight.shadow.camera.far = 16;
-      keyLight.shadow.camera.left = -2.5;
-      keyLight.shadow.camera.right = 2.5;
-      keyLight.shadow.camera.top = 2.5;
-      keyLight.shadow.camera.bottom = -2.5;
-      keyLight.shadow.bias = -0.0005;
-      keyLight.shadow.normalBias = 0.02;
-    }
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight('#60a5fa', 1.35);
@@ -230,25 +217,33 @@ export function HologramCanvas({
     );
     scene.add(universeField.root);
 
-    // Post-processing on GPU devices
+    // Post-processing only on higher-core desktop GPUs (direct render on mobile/low-core for speed)
+    const usePostProcessing =
+      !isSoftwareGl &&
+      width >= 768 &&
+      (typeof navigator === 'undefined' || (navigator.hardwareConcurrency || 8) > 4);
     let composer: EffectComposer | null = null;
     let bloomPass: UnrealBloomPass | null = null;
-    if (!isSoftwareGl) {
+    if (usePostProcessing) {
       composer = new EffectComposer(renderer);
       const renderPass = new RenderPass(scene, camera);
       composer.addPass(renderPass);
 
       bloomPass = new UnrealBloomPass(
-        new THREE.Vector2(width, height),
-        0.58,
-        0.52,
+        new THREE.Vector2(
+          Math.max(1, Math.floor(width * 0.5)),
+          Math.max(1, Math.floor(height * 0.5)),
+        ),
+        0.54,
+        0.48,
         0.55,
       );
       composer.addPass(bloomPass);
 
       const outputPass = new OutputPass();
       composer.addPass(outputPass);
-
+    }
+    if (!isSoftwareGl) {
       renderer.compile(scene, camera);
     }
 
@@ -274,7 +269,7 @@ export function HologramCanvas({
       const w = container.clientWidth || window.innerWidth;
       const h = container.clientHeight || window.innerHeight;
       if (w <= 0 || h <= 0) return;
-      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2);
+      const pr = isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.35);
 
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
@@ -286,7 +281,10 @@ export function HologramCanvas({
         composer.setSize(w, h);
       }
       if (bloomPass) {
-        bloomPass.resolution.set(w, h);
+        bloomPass.resolution.set(
+          Math.max(1, Math.floor(w * 0.5)),
+          Math.max(1, Math.floor(h * 0.5)),
+        );
       }
     };
     window.addEventListener('resize', onResize);

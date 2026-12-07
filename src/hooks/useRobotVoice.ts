@@ -67,8 +67,8 @@ const MIN_SPEECH_START_RMS = 0.011;
 const MIN_SPEECH_CONTINUE_RMS = 0.005;
 const BOOST_SPEECH_START_RMS = 0.0085;
 const BOOST_SPEECH_CONTINUE_RMS = 0.0036;
-const SILENCE_HANGOVER_MS = 360;
-const MIN_UTTERANCE_MS = 240;
+const SILENCE_HANGOVER_MS = 280;
+const MIN_UTTERANCE_MS = 190;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -405,7 +405,7 @@ export function useRobotVoice({
       return;
     }
 
-    // Minimal echo-guard delay (85ms) after Jhon stops speaking for near-instant turn-taking
+    // Minimal echo-guard delay (60ms) after Jhon stops speaking for near-instant turn-taking
     reactivateTimerRef.current = window.setTimeout(() => {
       reactivateTimerRef.current = null;
       if (
@@ -427,7 +427,7 @@ export function useRobotVoice({
       speechRecFinalRef.current = '';
       speechRecInterimRef.current = '';
       startSilentSpeechRecognition();
-    }, 85);
+    }, 60);
   }, [
     setInputTracksEnabled,
     startSilentSpeechRecognition,
@@ -698,7 +698,7 @@ export function useRobotVoice({
             }
           };
 
-          recorder.start(60);
+          recorder.start(50);
           recorderRef.current = recorder;
           isRecording = true;
           recordStartedAt = performance.now();
@@ -1131,7 +1131,7 @@ export function useRobotVoice({
             utter.lang = 'pt-BR';
           }
           utter.volume = 1.0;
-          utter.rate = 1.15;
+          utter.rate = 1.2;
           utter.pitch = 1.0;
           currentUtteranceRef.current = utter;
 

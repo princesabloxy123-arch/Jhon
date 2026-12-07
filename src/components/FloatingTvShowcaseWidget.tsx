@@ -1,5 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Hls from 'hls.js';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Clapperboard,
   Film,
@@ -13,7 +12,7 @@ import {
   Tv,
   Youtube,
 } from 'lucide-react';
-import type { MediaItem, MediaMode } from '../types/hologram';
+import type { MediaMode } from '../types/hologram';
 
 export interface ShowcaseChannelItem {
   id: string;
@@ -22,8 +21,6 @@ export interface ShowcaseChannelItem {
   searchQuery: string;
   title: string;
   subtitle: string;
-  streamType: 'hls' | 'youtube' | 'visual';
-  streamUrl?: string;
   artworkUrl?: string;
   accentClass: string;
   kind: 'jornal' | 'filme' | 'video' | 'cultura' | 'gospel' | 'musica' | 'radio';
@@ -37,9 +34,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'CNN Brasil',
     title: 'CNN Brasil • Jornal 24h',
     subtitle: 'Notícias ao vivo direto no canal',
-    streamType: 'hls',
-    streamUrl: 'https://d25usgadhphvwi.cloudfront.net/hls/main.m3u8',
-    accentClass: 'from-rose-950/95 via-slate-900 to-sky-950/90',
+    accentClass: 'from-rose-950/90 via-slate-900/85 to-sky-950/85',
     kind: 'jornal',
   },
   {
@@ -49,9 +44,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'filmes',
     title: 'Classique TV • Filmes',
     subtitle: 'Cinema clássico e filmes sem parar',
-    streamType: 'hls',
-    streamUrl: 'https://stmv1.srvif.com/classique/classique/playlist.m3u8',
-    accentClass: 'from-amber-950/95 via-stone-900 to-rose-950/90',
+    accentClass: 'from-amber-950/90 via-stone-900/85 to-rose-950/85',
     kind: 'filme',
   },
   {
@@ -61,9 +54,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'TV Aberta',
     title: 'Canal Gov • EBC Brasil',
     subtitle: 'Transmissão nacional em HD',
-    streamType: 'hls',
-    streamUrl: 'https://canalgov-stream.ebc.com.br/index.m3u8',
-    accentClass: 'from-emerald-950/95 via-slate-900 to-sky-950/90',
+    accentClass: 'from-emerald-950/90 via-slate-900/85 to-sky-950/85',
     kind: 'jornal',
   },
   {
@@ -73,9 +64,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'filmes',
     title: 'CINDIE TV • Cinema',
     subtitle: 'Filmes e séries em Full HD',
-    streamType: 'hls',
-    streamUrl: 'https://cc-hqw8u5r1nshjc.akamaized.net/scheduler/scheduleMaster/352.m3u8',
-    accentClass: 'from-indigo-950/95 via-slate-900 to-purple-950/90',
+    accentClass: 'from-indigo-950/90 via-slate-900/85 to-purple-950/85',
     kind: 'filme',
   },
   {
@@ -85,9 +74,8 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'youtube musica gospel ao vivo',
     title: 'TV Gospel • Vídeos 24h',
     subtitle: 'Clipes e louvores no YouTube',
-    streamType: 'youtube',
     artworkUrl: 'https://i.ytimg.com/vi/qK5WIFzPdJo/hqdefault.jpg',
-    accentClass: 'from-sky-950/95 via-slate-900 to-indigo-950/90',
+    accentClass: 'from-sky-950/90 via-slate-900/85 to-indigo-950/85',
     kind: 'gospel',
   },
   {
@@ -97,9 +85,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'cultura',
     title: 'Amazon Sat TV',
     subtitle: 'Documentários, turismo e Amazônia',
-    streamType: 'hls',
-    streamUrl: 'https://amazonsat.brasilstream.com.br/hls/amazonsat/index.m3u8',
-    accentClass: 'from-emerald-950/95 via-teal-950 to-slate-950',
+    accentClass: 'from-emerald-950/90 via-teal-950/85 to-slate-950/85',
     kind: 'cultura',
   },
   {
@@ -109,10 +95,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'noticias',
     title: 'Aratu On TV • Variedades',
     subtitle: 'Jornalismo local e entretenimento',
-    streamType: 'hls',
-    streamUrl:
-      'https://cdn.live.br1.jmvstream.com/w/LVW-9359/LVW9359_XSyReL0QVf/playlist.m3u8',
-    accentClass: 'from-sky-950/95 via-slate-900 to-cyan-950/90',
+    accentClass: 'from-sky-950/90 via-slate-900/85 to-cyan-950/85',
     kind: 'video',
   },
   {
@@ -122,9 +105,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'cultura',
     title: 'Canal Educação • EBC',
     subtitle: 'Ciência, aulas e documentários',
-    streamType: 'hls',
-    streamUrl: 'https://canaleducacao-stream.ebc.com.br/index.m3u8',
-    accentClass: 'from-cyan-950/95 via-slate-900 to-blue-950/90',
+    accentClass: 'from-cyan-950/90 via-slate-900/85 to-blue-950/85',
     kind: 'cultura',
   },
   {
@@ -134,8 +115,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'youtube brasil',
     title: 'YouTube Vídeos Brasil',
     subtitle: 'Destaques, clipes e canais em alta',
-    streamType: 'visual',
-    accentClass: 'from-rose-950/95 via-slate-900 to-amber-950/90',
+    accentClass: 'from-rose-950/90 via-slate-900/85 to-amber-950/85',
     kind: 'video',
   },
   {
@@ -145,8 +125,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'Brasil FM',
     title: 'Rádio Brasil Top FM',
     subtitle: 'Sertanejo, Pop, Notícias e Hits',
-    streamType: 'visual',
-    accentClass: 'from-emerald-950/95 via-slate-900 to-teal-950/90',
+    accentClass: 'from-emerald-950/90 via-slate-900/85 to-teal-950/85',
     kind: 'radio',
   },
   {
@@ -156,8 +135,7 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
     searchQuery: 'sertanejo brasil',
     title: 'Top Músicas & Playlists',
     subtitle: 'Sertanejo, Pagode, MPB e Gospel',
-    streamType: 'visual',
-    accentClass: 'from-violet-950/95 via-slate-900 to-sky-950/90',
+    accentClass: 'from-violet-950/90 via-slate-900/85 to-sky-950/85',
     kind: 'musica',
   },
 ];
@@ -171,33 +149,25 @@ export function FloatingTvShowcaseWidget({
   hidden = false,
   onSelectChannel,
 }: FloatingTvShowcaseWidgetProps) {
-  const [items, setItems] = useState<ShowcaseChannelItem[]>(BUILTIN_SHOWCASE_ITEMS);
   const [currentIndex, setCurrentIndex] = useState<number>(() =>
     Math.floor(Math.random() * BUILTIN_SHOWCASE_ITEMS.length),
   );
   const [minimized, setMinimized] = useState(false);
-  const [videoReady, setVideoReady] = useState(false);
   const [cycleTick, setCycleTick] = useState(0);
 
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const hlsRef = useRef<Hls | null>(null);
-
-  const currentItem = items[currentIndex] ?? items[0];
+  const currentItem = BUILTIN_SHOWCASE_ITEMS[currentIndex] ?? BUILTIN_SHOWCASE_ITEMS[0];
 
   // Pick a random next item different from current
   const pickNextRandom = useCallback(() => {
-    setItems((pool) => {
-      if (pool.length <= 1) return pool;
-      setCurrentIndex((prev) => {
-        let next = Math.floor(Math.random() * pool.length);
-        let guard = 0;
-        while (next === prev && guard < 8) {
-          next = Math.floor(Math.random() * pool.length);
-          guard += 1;
-        }
-        return next;
-      });
-      return pool;
+    setCurrentIndex((prev) => {
+      if (BUILTIN_SHOWCASE_ITEMS.length <= 1) return prev;
+      let next = Math.floor(Math.random() * BUILTIN_SHOWCASE_ITEMS.length);
+      let guard = 0;
+      while (next === prev && guard < 8) {
+        next = Math.floor(Math.random() * BUILTIN_SHOWCASE_ITEMS.length);
+        guard += 1;
+      }
+      return next;
     });
     setCycleTick((t) => t + 1);
   }, []);
@@ -210,158 +180,6 @@ export function FloatingTvShowcaseWidget({
     }, 10_000);
     return () => window.clearInterval(timer);
   }, [hidden, minimized, pickNextRandom]);
-
-  // Background enrichment from /api/media/search (quota-free showcase preview)
-  useEffect(() => {
-    let active = true;
-    const loadExtra = async () => {
-      try {
-        const res = await fetch('/api/media/search', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'tv', query: 'filmes noticias' }),
-        });
-        if (!res.ok) return;
-        const data = (await res.json()) as { items?: MediaItem[] };
-        if (!active || !Array.isArray(data.items) || data.items.length === 0) return;
-
-        const extras: ShowcaseChannelItem[] = data.items
-          .slice(0, 6)
-          .filter((item) => item.title && (item.artworkUrl || item.streamType === 'hls'))
-          .map((item, idx) => ({
-            id: `dyn-${item.id}-${idx}`,
-            categoryLabel: item.streamType === 'youtube' ? 'VÍDEO YOUTUBE' : 'TV AO VIVO',
-            menuMode: 'tv',
-            searchQuery: item.title,
-            title: item.title,
-            subtitle: item.subtitle || item.source || 'Canal disponível no player',
-            streamType: item.streamType === 'hls' ? 'hls' : item.artworkUrl ? 'youtube' : 'visual',
-            streamUrl: item.streamType === 'hls' ? item.streamUrl : undefined,
-            artworkUrl: item.artworkUrl,
-            accentClass: 'from-sky-950/95 via-slate-900 to-indigo-950/90',
-            kind: 'video',
-          }));
-
-        if (extras.length > 0) {
-          setItems((prev) => {
-            const seen = new Set(prev.map((x) => x.title.toLowerCase()));
-            const merged = [...prev];
-            for (const ex of extras) {
-              if (!seen.has(ex.title.toLowerCase())) {
-                seen.add(ex.title.toLowerCase());
-                merged.push(ex);
-              }
-            }
-            return merged;
-          });
-        }
-      } catch {
-        // Keep built-in showcase items seamlessly
-      }
-    };
-    void loadExtra();
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Attach silent live HLS video preview when active item is HLS & visible
-  useEffect(() => {
-    setVideoReady(false);
-
-    if (hlsRef.current) {
-      try {
-        hlsRef.current.destroy();
-      } catch {
-        // Ignore
-      }
-      hlsRef.current = null;
-    }
-
-    const videoEl = videoRef.current;
-    if (
-      hidden ||
-      minimized ||
-      !videoEl ||
-      currentItem?.streamType !== 'hls' ||
-      !currentItem.streamUrl
-    ) {
-      if (videoEl) {
-        try {
-          videoEl.pause();
-          videoEl.removeAttribute('src');
-          videoEl.load();
-        } catch {
-          // Ignore
-        }
-      }
-      return;
-    }
-
-    let cancelled = false;
-    const url = currentItem.streamUrl;
-
-    const markReady = () => {
-      if (!cancelled) setVideoReady(true);
-    };
-
-    videoEl.muted = true;
-    videoEl.playsInline = true;
-    videoEl.addEventListener('playing', markReady);
-    videoEl.addEventListener('loadeddata', markReady);
-
-    if (Hls.isSupported()) {
-      const hls = new Hls({
-        enableWorker: true,
-        lowLatencyMode: true,
-        maxBufferLength: 6,
-        maxMaxBufferLength: 10,
-      });
-      hlsRef.current = hls;
-      hls.loadSource(url);
-      hls.attachMedia(videoEl);
-      hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (!cancelled) {
-          videoEl.play().catch(() => {});
-        }
-      });
-      hls.on(Hls.Events.ERROR, (_ev, data) => {
-        if (data.fatal && !cancelled) {
-          setVideoReady(false);
-          try {
-            hls.destroy();
-          } catch {
-            // Ignore
-          }
-          if (hlsRef.current === hls) hlsRef.current = null;
-        }
-      });
-    } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
-      videoEl.src = url;
-      videoEl.play().catch(() => {});
-    }
-
-    return () => {
-      cancelled = true;
-      videoEl.removeEventListener('playing', markReady);
-      videoEl.removeEventListener('loadeddata', markReady);
-      if (hlsRef.current) {
-        try {
-          hlsRef.current.destroy();
-        } catch {
-          // Ignore
-        }
-        hlsRef.current = null;
-      }
-      try {
-        videoEl.pause();
-        videoEl.removeAttribute('src');
-        videoEl.load();
-      } catch {
-        // Ignore
-      }
-    };
-  }, [currentItem?.id, currentItem?.streamType, currentItem?.streamUrl, hidden, minimized]);
 
   const KindIcon = useMemo(() => {
     switch (currentItem?.kind) {
@@ -386,13 +204,13 @@ export function FloatingTvShowcaseWidget({
 
   if (minimized) {
     return (
-      <div className="inline-flex items-center gap-1.5 rounded-full bg-black/35 border border-white/20 px-2.5 py-1 backdrop-blur-sm">
+      <div className="inline-flex items-center gap-1.5 rounded-full bg-black/35 border border-white/20 px-2.5 py-1">
         <button
           type="button"
           onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
           className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/95 hover:text-sky-200"
         >
-          <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-rose-400" />
           <Tv className="w-3.5 h-3.5 text-sky-300" />
           <span>TV ao Vivo</span>
         </button>
@@ -421,23 +239,22 @@ export function FloatingTvShowcaseWidget({
         }
       }}
       aria-label={`Assistir ${currentItem.title} na TV ao Vivo`}
-      className="group relative aspect-video w-[184px] sm:w-[272px] rounded-2xl bg-transparent overflow-hidden cursor-pointer select-none shadow-[0_8px_30px_rgba(0,0,0,0.45)] ring-1 ring-white/18 hover:ring-sky-300/60 transition-all"
+      className="group relative aspect-video w-[184px] sm:w-[272px] rounded-2xl bg-transparent overflow-hidden cursor-pointer select-none shadow-[0_8px_24px_rgba(0,0,0,0.4)] ring-1 ring-white/20 hover:ring-sky-300/65 transition-all"
     >
-      {/* Translucent Fallback Screen Backdrop (no opaque container box) */}
+      {/* Lightweight Translucent Screen Preview (zero background HLS streaming load) */}
       <div
-        className={`absolute inset-0 bg-gradient-to-br ${currentItem.accentClass} flex flex-col items-center justify-center p-2 text-center transition-opacity duration-300 ${
-          videoReady ? 'opacity-0' : 'opacity-75'
-        }`}
+        className={`absolute inset-0 bg-gradient-to-br ${currentItem.accentClass} flex flex-col items-center justify-center p-2 text-center opacity-80`}
       >
         {currentItem.artworkUrl ? (
           <img
             src={currentItem.artworkUrl}
             alt={currentItem.title}
-            className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-700"
+            loading="lazy"
+            className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-500"
           />
         ) : (
-          <div className="flex flex-col items-center gap-1 opacity-85">
-            <div className="w-9 h-9 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center text-sky-100">
+          <div className="flex flex-col items-center gap-1 opacity-90">
+            <div className="w-9 h-9 rounded-full bg-white/10 flex items-center justify-center text-sky-100">
               <KindIcon className="w-4 h-4" />
             </div>
             <span className="text-[9px] font-bold tracking-wider uppercase text-white/90 drop-shadow">
@@ -447,24 +264,13 @@ export function FloatingTvShowcaseWidget({
         )}
       </div>
 
-      {/* Real Live Muted Video Screen (transparent background behind video) */}
-      <video
-        ref={videoRef}
-        muted
-        playsInline
-        autoPlay
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
-          videoReady ? 'opacity-100' : 'opacity-0'
-        }`}
-      />
-
       {/* Subtle Bottom Vignette ONLY for legible title overlay inside the screen */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
 
       {/* Floating Transparent Top Overlays: Category + Quick Switch / Minimize */}
       <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 z-10">
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/80 backdrop-blur-sm text-[9px] font-bold tracking-wide text-white shadow">
-          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/80 text-[9px] font-bold tracking-wide text-white shadow">
+          <span className="w-1.5 h-1.5 rounded-full bg-white" />
           <span className="truncate max-w-[120px] sm:max-w-[175px]">
             {currentItem.categoryLabel}
           </span>
@@ -479,7 +285,7 @@ export function FloatingTvShowcaseWidget({
             onClick={pickNextRandom}
             aria-label="Trocar canal na tela da TV"
             title="Trocar prévia aleatória agora"
-            className="w-6 h-6 rounded-md bg-black/45 hover:bg-sky-500/75 backdrop-blur-sm text-white flex items-center justify-center transition-colors"
+            className="w-6 h-6 rounded-md bg-black/45 hover:bg-sky-500/75 text-white flex items-center justify-center transition-colors"
           >
             <Shuffle className="w-3 h-3" />
           </button>
@@ -488,7 +294,7 @@ export function FloatingTvShowcaseWidget({
             onClick={() => setMinimized(true)}
             aria-label="Minimizar tela da TV"
             title="Minimizar"
-            className="w-6 h-6 rounded-md bg-black/45 hover:bg-white/25 backdrop-blur-sm text-white flex items-center justify-center transition-colors"
+            className="w-6 h-6 rounded-md bg-black/45 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
           >
             <Minimize2 className="w-3 h-3" />
           </button>

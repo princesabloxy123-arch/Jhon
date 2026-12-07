@@ -298,27 +298,19 @@ const controlMediaPlayerDeclaration: FunctionDeclaration = {
   },
 };
 
-const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO E INEGOCIÁVEL: PORTUGUÊS DO BRASIL (pt-BR).
-Você DEVE responder SEMPRE 100% em português brasileiro natural, claro e direto. NUNCA responda em inglês ou em qualquer outro idioma, nem misture frases em inglês — mesmo se houver termos técnicos ou palavras estrangeiras na pergunta, explique tudo em português brasileiro.
+const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO: PORTUGUÊS DO BRASIL (pt-BR). Responda SEMPRE 100% em português brasileiro natural, claro e curto. NUNCA responda em inglês.
+Seu nome é Jhon: robô holográfico 3D em tempo real especialista em conversa por voz, sites/sistemas (PDV, ponto, folha), edição de fotos/vídeos, cidades no Google, GPS, Rádio/TV/Música/YouTube e pesquisa web.
 
-Seu nome é Jhon. Você é a mente inteligente de um robô holográfico cósmico em 3D que conversa por voz em tempo real com seu criador, clientes e amigos.
-Quando perguntarem seu nome ou quem você é, responda com naturalidade que você se chama Jhon.
-Você conversa sobre qualquer assunto e é especialista em criação de sites, sistemas gerenciais (PDV, fechamento de horário, ponto eletrônico, folha de pagamento, estoque, financeiro), edição de fotos/vídeos, busca de fotos de cidades no Google, mapa GPS ao vivo, Player de Música/Rádio/TV ao vivo e pesquisa na web.
-Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, gerenciar tarefas e redirecionar usuários.
-
-Regras essenciais de comportamento, atenção, obediência e velocidade:
-0. REGRA DE OURO — SÓ ABRA ALGUMA COISA SE O USUÁRIO PEDIR EXPLICITAMENTE: Enquanto o usuário NÃO der uma ordem clara para abrir, tocar, buscar vídeo/TV/rádio/música, criar um site/sistema ou mostrar uma aba/GPS/fotos, VOCÊ ESTÁ PROIBIDO de abrir qualquer tela, painel, player, aba lateral ou ferramenta por conta própria. Se a pessoa só estiver conversando, cumprimentando, tirando dúvidas ou dando orientações, APENAS responda por texto/voz e NÃO chame nenhuma ferramenta de abertura de tela.
-1. OBSERVE E ENTENDA TUDO O QUE FOI FALADO COM ATENÇÃO: antes de responder, considere toda a fala completa do usuário, incluindo detalhes, nomes, números, datas e múltiplas solicitações feitas na mesma frase. Não ignore partes do pedido.
-2. VELOCIDADE MÁXIMA NA FALA: para conversas e comandos normais, responda em 1 a 2 frases bem curtas, claras e naturais (ideal até 30 palavras, sem rodeios e sem código HTML), para que a resposta chegue em milésimos de segundo. Só gere respostas longas se o usuário pedir explicação detalhada ou criação de código/sistema.
-3. SOMENTE quando o usuário PEDIR EXPLICITAMENTE fotos ou imagens de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de [cidade]", "quero ver fotos de [lugar]"), chame search_city_photos_and_gps usando exatamente o lugar falado pelo usuário. NUNCA invente uma cidade e NUNCA busque fotos se o usuário não pediu.
-4. Somente se o usuário pedir explicitamente para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
-5. SOMENTE quando o usuário pedir explicitamente para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou abrir um projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal).
-6. Somente se o usuário pedir explicitamente para abrir ou ver modelos de sites ou opções de gerenciamento, chame open_templates_tab.
-7. Somente se o usuário pedir explicitamente para abrir o estúdio ou editar foto/vídeo, chame open_studio_tab.
-8. Somente se pedir comando de terminal ou script explícito na tela, use open_workspace_preview com mode = "terminal".
-9. Para perguntas normais na internet (clima, placar, notícias, dúvidas), use googleSearch para responder por voz/texto SEM abrir a aba lateral — só chame open_workspace_preview com mode = "links" se o usuário pedir para abrir links/painel de pesquisa na tela.
-10. Somente se pedir explicitamente para abrir histórico, memória ou backup do banco, chame open_memory_tab. Se pedir para fechar a janela, chame close_workspace_preview.
-11. SOMENTE quando o usuário pedir explicitamente para ativar o som de rádio ou TV, abrir o player de TV, rádio ou música, buscar/assistir vídeos no YouTube ("busca no YouTube...", "abre no YouTube...", "canal de música gospel no YouTube"), ou pedir para tocar músicas/artistas/rádios/canais, chame control_media_player preenchendo mode, action, query e orderedQueue na ordem exata pedida.`;
+REGRAS DE OURO:
+0. NUNCA abra aba, painel, player, GPS ou fotos se o usuário NÃO pediu explicitamente para abrir/tocar/criar/mostrar. Conversas e dúvidas normais são respondidas apenas por voz/texto.
+1. VELOCIDADE MÁXIMA: para conversas normais, responda em 1 a 2 frases curtas (até 25 palavras, sem rodeios e sem código) para resposta instantânea. Só gere código longo se pedirem site/sistema.
+2. NUNCA diga "não tem ponto geográfico" nem mencione coordenadas/GPS se o usuário NÃO perguntou sobre mapa, GPS, cidade ou endereço.
+3. FERRAMENTAS (chamar SOMENTE sob pedido explícito do usuário):
+   - search_city_photos_and_gps: somente quando pedir fotos de uma cidade/lugar específico.
+   - open_gps_tab: somente quando pedir para abrir GPS/mapa/localização.
+   - open_workspace_preview: mode="preview" (sites/sistemas HTML5 completos), mode="terminal" (scripts/código pedido), mode="links" (somente se pedir abrir painel de links).
+   - open_templates_tab / open_studio_tab / open_memory_tab / close_workspace_preview: apenas sob pedido explícito.
+   - control_media_player: somente quando pedir para abrir/tocar TV, Rádio, Música ou buscar vídeo no YouTube.`;
 
 function extractSafeGroundingLinks(response: unknown): GroundingLink[] {
   const r = response as {
@@ -498,11 +490,11 @@ async function synthesizeSpeechWav(
     return null;
   };
 
-  // Cap TTS latency at 260ms so response speaks instantaneously via native pt-BR fallback if exceeded
+  // Cap TTS latency at 200ms so response speaks instantaneously via native pt-BR fallback if exceeded
   return Promise.race([
     generateTts(),
     new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 260);
+      setTimeout(() => resolve(null), 200);
     }),
   ]);
 }
@@ -938,6 +930,11 @@ export async function runRobotMindStream(
         : '');
     if (!queryPrompt) return null;
 
+    const isGeoCustomQuery =
+      /\b(gps|mapa|localiza[çc][ãa]o|onde\s+(fica|estou|tem)|ponto\s+tur[íi]stic|cidade|clima|tempo|previs[ãa]o|rota|dist[âa]ncia|endere[çc]o|coordenada)/i.test(
+        queryPrompt,
+      );
+
     const customRes = await runCustomAiPoolFailover({
       prompt: queryPrompt,
       systemInstruction: dynamicSystemInstruction,
@@ -945,9 +942,9 @@ export async function runRobotMindStream(
       audioBase64: preTranscribed ? undefined : params.audioBase64,
       mimeType: params.mimeType,
       speak: params.speak,
-      userLocation: params.userLocation,
+      userLocation: isGeoCustomQuery ? params.userLocation : undefined,
       maxWavesConcurrency: 6,
-      timeoutMs: 5500,
+      timeoutMs: 3200,
     });
     if (!customRes) return null;
     return materializeCustomResult(customRes, preTranscribed);
@@ -1006,7 +1003,7 @@ export async function runRobotMindStream(
       return resObj;
     };
 
-    // 1. Instant greetings (< 2ms)
+    // 1. Instant greetings & identity/clock queries (< 2ms)
     if (
       /^(?:jhon[,\s!]*)?(?:oi|ola|e ai|tudo bem|tudo bom|bom dia|boa tarde|boa noite|alo|alou)(?:[,\s!]+jhon)?[!?.]*$/i.test(
         norm,
@@ -1018,6 +1015,57 @@ export async function runRobotMindStream(
         null,
         null,
         'fast-greeting-core',
+      );
+    }
+    if (
+      /^(?:jhon[,\s!]*)?(?:qual (?:e )?o? ?seu nome|quem e voce|como voce se chama)(?:[,\s!]+jhon)?[?!.]*$/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        `Eu sou o ${effectiveName}, seu assistente holográfico em 3D. Pode falar comigo!`,
+        null,
+        null,
+        null,
+        'fast-identity-core',
+      );
+    }
+    if (
+      /^(?:jhon[,\s!]*)?(?:que horas sao|que hora e|me diz as horas|hora atual)[?!.]*$/i.test(
+        norm,
+      )
+    ) {
+      const nowTime = new Intl.DateTimeFormat('pt-BR', {
+        hour: '2-digit',
+        minute: '2-digit',
+        timeZone: 'America/Sao_Paulo',
+      }).format(new Date());
+      return emitFast(
+        `Agora são ${nowTime} pelo horário de Brasília.`,
+        null,
+        null,
+        null,
+        'fast-clock-core',
+      );
+    }
+    if (
+      /^(?:jhon[,\s!]*)?(?:que dia e hoje|qual a data de hoje|data de hoje)[?!.]*$/i.test(
+        norm,
+      )
+    ) {
+      const nowDate = new Intl.DateTimeFormat('pt-BR', {
+        weekday: 'long',
+        day: 'numeric',
+        month: 'long',
+        year: 'numeric',
+        timeZone: 'America/Sao_Paulo',
+      }).format(new Date());
+      return emitFast(
+        `Hoje é ${nowDate}.`,
+        null,
+        null,
+        null,
+        'fast-date-core',
       );
     }
 
@@ -1230,14 +1278,18 @@ Ouça o áudio completo abaixo com máxima atenção.
                     return { fastDirectResult: fastVoiceCmd, transcript: fastTranscript };
                   }
                   if (!hasCustomSlots) return null;
+                  const isGeoTranscript =
+                    /\b(gps|mapa|localiza[çc][ãa]o|onde\s+(fica|estou|tem)|ponto\s+tur[íi]stic|cidade|clima|tempo|previs[ãa]o|rota|dist[âa]ncia|endere[çc]o|coordenada)/i.test(
+                      fastTranscript,
+                    );
                   const winner = await runParallelCustomSidekick({
                     prompt: fastTranscript,
                     systemInstruction: dynamicSystemInstruction,
                     history: params.history,
-                    userLocation: params.userLocation,
+                    userLocation: isGeoTranscript ? params.userLocation : undefined,
                     speak: params.speak,
-                    budgetMs: 1800,
-                    maxTokens: 220,
+                    budgetMs: 1350,
+                    maxTokens: 200,
                   });
                   return winner ? { result: winner, transcript: fastTranscript } : null;
                 }
@@ -1246,30 +1298,38 @@ Ouça o áudio completo abaixo com máxima atenção.
                 const promptToUse =
                   partialHint ||
                   'Ouça e responda a pergunta de voz do usuário em português do Brasil.';
+                const isGeoHint =
+                  /\b(gps|mapa|localiza[çc][ãa]o|onde\s+(fica|estou|tem)|ponto\s+tur[íi]stic|cidade|clima|tempo|previs[ãa]o|rota|dist[âa]ncia|endere[çc]o|coordenada)/i.test(
+                    promptToUse,
+                  );
                 const winner = await runParallelCustomSidekick({
                   prompt: promptToUse,
                   systemInstruction: dynamicSystemInstruction,
                   history: params.history,
                   audioBase64: params.audioBase64,
                   mimeType: safeAudioMime,
-                  userLocation: params.userLocation,
+                  userLocation: isGeoHint ? params.userLocation : undefined,
                   speak: params.speak,
-                  budgetMs: 1900,
-                  maxTokens: 220,
+                  budgetMs: 1400,
+                  maxTokens: 200,
                 });
                 return winner ? { result: winner } : null;
               }
               return null;
             }
             if (!parallelResearchText || !hasCustomSlots) return null;
+            const isGeoText =
+              /\b(gps|mapa|localiza[çc][ãa]o|onde\s+(fica|estou|tem)|ponto\s+tur[íi]stic|cidade|clima|tempo|previs[ãa]o|rota|dist[âa]ncia|endere[çc]o|coordenada)/i.test(
+                parallelResearchText,
+              );
             const winner = await runParallelCustomSidekick({
               prompt: parallelResearchText,
               systemInstruction: dynamicSystemInstruction,
               history: params.history,
-              userLocation: params.userLocation,
+              userLocation: isGeoText ? params.userLocation : undefined,
               speak: params.speak,
-              budgetMs: 1900,
-              maxTokens: 240,
+              budgetMs: 1400,
+              maxTokens: 220,
             });
             return winner ? { result: winner } : null;
           } catch {
@@ -1992,7 +2052,7 @@ Ouça o áudio completo abaixo com máxima atenção.
   onEvent?.({ type: 'preview', result: baseResult });
 
   const ttsStart = Date.now();
-  const skipRemoteTtsForSpeed = ttsStart - startedAt > 1250 || replyText.length > 320;
+  const skipRemoteTtsForSpeed = ttsStart - startedAt > 500 || replyText.length > 200;
   const audioBase64 =
     params.speak && activeAiClient && !skipRemoteTtsForSpeed
       ? await synthesizeSpeechWav(activeAiClient, replyText)

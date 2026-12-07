@@ -998,14 +998,10 @@ export default function App() {
           showTurnTimingHud(options?.questionMs ?? null, computedProcessMs);
         }
 
-        // Finaliza processamento (cérebro 3D some) e só ativa aba de resposta se houve pergunta real
+        // Finaliza processamento (cérebro 3D some) sem abrir a aba de resposta automaticamente
         processStartedAtRef.current = null;
         setActiveQuestionMs(null);
         setIsThinking(false);
-        if (!handledTab && hasGenuineQuestion) {
-          setActiveTab('response');
-          setWorkspaceOpen(true);
-        }
 
         // Mantém microfone pausado enquanto finaliza entrega antes de falar
         if (options?.skipAudio || speakerEnabledRef.current) {
@@ -1447,8 +1443,6 @@ export default function App() {
           createdAtMs: Date.now(),
         };
         setMessages((prev) => [...prev, errMsg]);
-        setActiveTab('response');
-        setWorkspaceOpen(true);
 
         if (speakerEnabledRef.current) {
           setTurnPhase('speaking');

@@ -160,7 +160,7 @@ export function FloatingGpsWidget({
     onUpdateUserLocation,
   ]);
 
-  // Continuous background discovery refresh every 45s while open
+  // Background discovery refresh every 180s while open to avoid network congestion
   useEffect(() => {
     if (hidden || !expanded) return;
     const refreshTimer = window.setInterval(() => {
@@ -171,7 +171,7 @@ export function FloatingGpsWidget({
         regionQuery: customRegionQuery || citySearch?.placeName,
         advanceCycle: true,
       });
-    }, 45000);
+    }, 180000);
     return () => window.clearInterval(refreshTimer);
   }, [
     hidden,

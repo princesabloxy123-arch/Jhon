@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import type { TouristSpotItem } from '../types/hologram';
 
 interface Mini3DGpsTourismCanvasProps {
@@ -47,27 +46,27 @@ function latLngToSphereVector(
 
 function buildProceduralEarthTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 1024;
-  canvas.height = 512;
+  canvas.width = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d')!;
 
   // Deep ocean gradient
-  const oceanGrad = ctx.createLinearGradient(0, 0, 0, 512);
+  const oceanGrad = ctx.createLinearGradient(0, 0, 0, 256);
   oceanGrad.addColorStop(0, '#071b33');
   oceanGrad.addColorStop(0.5, '#051226');
   oceanGrad.addColorStop(1, '#081d38');
   ctx.fillStyle = oceanGrad;
-  ctx.fillRect(0, 0, 1024, 512);
+  ctx.fillRect(0, 0, 512, 256);
 
   // Subtle bathymetric bands
   ctx.fillStyle = 'rgba(56, 189, 248, 0.06)';
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 10; i++) {
     ctx.beginPath();
     ctx.ellipse(
-      ((i * 137) % 920) + 50,
-      ((i * 89) % 410) + 50,
-      90 + (i % 4) * 30,
-      36 + (i % 3) * 18,
+      ((i * 71) % 450) + 28,
+      ((i * 47) % 200) + 28,
+      46 + (i % 4) * 14,
+      18 + (i % 3) * 9,
       0.3,
       0,
       Math.PI * 2,
@@ -79,15 +78,15 @@ function buildProceduralEarthTexture(): THREE.CanvasTexture {
   const drawPoly = (pts: Array<[number, number]>, fill: string, stroke: string) => {
     ctx.beginPath();
     pts.forEach(([lon, lat], i) => {
-      const x = ((lon + 180) / 360) * 1024;
-      const y = ((90 - lat) / 180) * 512;
+      const x = ((lon + 180) / 360) * 512;
+      const y = ((90 - lat) / 180) * 256;
       if (i === 0) ctx.moveTo(x, y);
       else ctx.lineTo(x, y);
     });
     ctx.closePath();
     ctx.fillStyle = fill;
     ctx.fill();
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.2;
     ctx.strokeStyle = stroke;
     ctx.stroke();
   };
@@ -202,17 +201,17 @@ function buildProceduralEarthTexture(): THREE.CanvasTexture {
   ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
   ctx.lineWidth = 1;
   for (let lon = -150; lon <= 180; lon += 30) {
-    const x = ((lon + 180) / 360) * 1024;
+    const x = ((lon + 180) / 360) * 512;
     ctx.beginPath();
     ctx.moveTo(x, 0);
-    ctx.lineTo(x, 512);
+    ctx.lineTo(x, 256);
     ctx.stroke();
   }
   for (let lat = -60; lat <= 60; lat += 30) {
-    const y = ((90 - lat) / 180) * 512;
+    const y = ((90 - lat) / 180) * 256;
     ctx.beginPath();
     ctx.moveTo(0, y);
-    ctx.lineTo(1024, y);
+    ctx.lineTo(512, y);
     ctx.stroke();
   }
 
@@ -286,11 +285,10 @@ export function Mini3DGpsTourismCanvas({
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.15;
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2),
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.2),
     );
     renderer.setSize(width, height);
-    renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.enabled = false;
     renderer.setClearColor(0x040916, 1);
 
     container.innerHTML = '';
@@ -303,11 +301,6 @@ export function Mini3DGpsTourismCanvas({
     scene.background = new THREE.Color(0x040916);
     scene.fog = new THREE.FogExp2(0x040916, 0.085);
 
-    const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = envTex;
-    pmremGenerator.dispose();
-
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 50);
     camera.position.set(0, 0.72, 3.15);
 
@@ -319,7 +312,10 @@ export function Mini3DGpsTourismCanvas({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.06;
 
-    // Warm key light + cool sky/ground HemisphereLight + rim accent
+    // Lightweight three-point lighting without heavy PMREM RoomEnvironment pass
+    const ambientLight = new THREE.AmbientLight(0x38bdf8, 0.65);
+    scene.add(ambientLight);
+
     const keyLight = new THREE.DirectionalLight(0xfff1dc, 1.9);
     keyLight.position.set(4, 5, 4);
     scene.add(keyLight);
@@ -339,7 +335,7 @@ export function Mini3DGpsTourismCanvas({
     earthTexture.anisotropy = renderer.capabilities.getMaxAnisotropy();
 
     const earthMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.0, 48, 36),
+      new THREE.SphereGeometry(1.0, 32, 24),
       new THREE.MeshStandardMaterial({
         map: earthTexture,
         roughness: 0.42,
@@ -351,7 +347,7 @@ export function Mini3DGpsTourismCanvas({
     globeGroup.add(earthMesh);
 
     const gridWireMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.012, 24, 18),
+      new THREE.SphereGeometry(1.012, 16, 12),
       new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         wireframe: true,
@@ -362,13 +358,11 @@ export function Mini3DGpsTourismCanvas({
     globeGroup.add(gridWireMesh);
 
     const atmosphereMesh = new THREE.Mesh(
-      new THREE.SphereGeometry(1.07, 40, 30),
-      new THREE.MeshPhysicalMaterial({
+      new THREE.SphereGeometry(1.07, 24, 18),
+      new THREE.MeshBasicMaterial({
         color: 0x38bdf8,
         transparent: true,
-        opacity: 0.16,
-        roughness: 0.15,
-        metalness: 0.1,
+        opacity: 0.12,
         depthWrite: false,
         side: THREE.BackSide,
       }),
@@ -685,8 +679,15 @@ export function Mini3DGpsTourismCanvas({
 
       if (isSoftwareGl) {
         afterDraw(tick);
-      } else {
+      } else if (userDragging) {
         frameId = window.requestAnimationFrame(tick);
+      } else {
+        // Pace idle corner globe to ~24fps to leave maximum GPU headroom for main hologram & voice
+        frameId = window.setTimeout(() => {
+          if (!disposed) {
+            frameId = window.requestAnimationFrame(tick);
+          }
+        }, 42);
       }
     };
 
@@ -701,7 +702,6 @@ export function Mini3DGpsTourismCanvas({
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
       earthTexture.dispose();
-      envTex.dispose();
       disposeObjectTree(scene);
       renderer.dispose();
       container.innerHTML = '';
