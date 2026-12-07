@@ -69,12 +69,16 @@ export interface ThinkResult {
   action:
     | 'open_workspace'
     | 'close_workspace'
+    | 'open_response'
     | 'open_memory'
     | 'open_templates'
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
     | 'open_media'
+    | 'open_tourism'
+    | 'open_tv_showcase'
+    | 'close_tv_showcase'
     | null;
   activeRouter?: string;
   sourceMode?: RobotSourceMode;
@@ -252,6 +256,54 @@ const openGpsTabDeclaration: FunctionDeclaration = {
   },
 };
 
+const openResponseTabDeclaration: FunctionDeclaration = {
+  name: 'open_response_tab',
+  description:
+    'Abre a aba de Resposta apenas quando o usuário pedir explicitamente para abrir ou mostrar a aba de resposta.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: { type: Type.STRING, description: 'Motivo curto.' },
+    },
+  },
+};
+
+const openTourismTabDeclaration: FunctionDeclaration = {
+  name: 'open_tourism_tab',
+  description:
+    'Abre a aba de Pontos Turísticos 3D dentro do player de Rádio, Música e Vídeos quando o usuário pedir para ver pontos turísticos ou turismo.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: { type: Type.STRING, description: 'Motivo curto.' },
+    },
+  },
+};
+
+const openTvShowcaseDeclaration: FunctionDeclaration = {
+  name: 'open_tv_showcase',
+  description:
+    'Mostra o card flutuante da TV na tela principal SOMENTE quando o usuário pedir explicitamente para mostrar ou abrir o flutuante da TV.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: { type: Type.STRING, description: 'Motivo curto.' },
+    },
+  },
+};
+
+const closeTvShowcaseDeclaration: FunctionDeclaration = {
+  name: 'close_tv_showcase',
+  description:
+    'Oculta ou fecha o card flutuante da TV da tela principal quando o usuário pedir para tirar, fechar ou esconder o flutuante da TV.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      reason: { type: Type.STRING, description: 'Motivo curto.' },
+    },
+  },
+};
+
 const controlMediaPlayerDeclaration: FunctionDeclaration = {
   name: 'control_media_player',
   description:
@@ -298,17 +350,20 @@ const controlMediaPlayerDeclaration: FunctionDeclaration = {
   },
 };
 
-const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO: PORTUGUÊS DO BRASIL (pt-BR). Responda SEMPRE 100% em português brasileiro natural, claro e curto. NUNCA responda em inglês.
-Seu nome é Jhon: robô holográfico 3D em tempo real especialista em conversa por voz, sites/sistemas (PDV, ponto, folha), edição de fotos/vídeos, cidades no Google, GPS, Rádio/TV/Música/YouTube e pesquisa web.
+const ROBOT_SYSTEM_INSTRUCTION = `IDIOMA OBRIGATÓRIO: PORTUGUÊS DO BRASIL (pt-BR). Data de referência atual: Dezembro de 2026. Responda SEMPRE 100% em português brasileiro natural, claro e direto. NUNCA responda em inglês.
+Seu nome é Jhon (Atualização Dezembro 2026): robô holográfico 3D ultrarrápido especialista em voz em tempo real, sites/sistemas (PDV, ponto, folha), edição de fotos/vídeos, cidades e GPS no Google, Rádio/Música/TV/YouTube + Pontos Turísticos 3D dentro da aba de mídia, e pesquisa web ao vivo.
 
 REGRAS DE OURO:
-0. NUNCA abra aba, painel, player, GPS ou fotos se o usuário NÃO pediu explicitamente para abrir/tocar/criar/mostrar. Conversas e dúvidas normais são respondidas apenas por voz/texto.
-1. VELOCIDADE MÁXIMA: para conversas normais, responda em 1 a 2 frases curtas (até 25 palavras, sem rodeios e sem código) para resposta instantânea. Só gere código longo se pedirem site/sistema.
+0. NUNCA abra a aba de resposta nem nenhum painel, player, GPS ou flutuante se o usuário NÃO pediu explicitamente para abrir/mostrar/tocar/criar. Perguntas normais, curiosidades, notícias ou eleições são respondidas APENAS por voz/texto, sem abrir nenhuma aba.
+1. VELOCIDADE MÁXIMA: em conversas normais, responda em 1 a 2 frases curtas (até 25 palavras, sem rodeios e sem código) para resposta quase instantânea. Só gere código longo se pedirem site/sistema.
 2. NUNCA diga "não tem ponto geográfico" nem mencione coordenadas/GPS se o usuário NÃO perguntou sobre mapa, GPS, cidade ou endereço.
 3. FERRAMENTAS (chamar SOMENTE sob pedido explícito do usuário):
+   - open_response_tab: SOMENTE se o usuário mandar explicitamente abrir a aba de resposta.
+   - open_tourism_tab: SOMENTE se pedir para abrir Pontos Turísticos (fica dentro da aba de Rádio, Música e Vídeos).
+   - open_tv_showcase / close_tv_showcase: SOMENTE se pedir para mostrar ou tirar o flutuante da TV da tela.
    - search_city_photos_and_gps: somente quando pedir fotos de uma cidade/lugar específico.
    - open_gps_tab: somente quando pedir para abrir GPS/mapa/localização.
-   - open_workspace_preview: mode="preview" (sites/sistemas HTML5 completos), mode="terminal" (scripts/código pedido), mode="links" (somente se pedir abrir painel de links).
+   - open_workspace_preview: SOMENTE mode="preview" (sites/sistemas HTML5 pedidos), mode="terminal" (código pedido), mode="links" (somente se pedir abrir aba de links). Nunca use para respostas comuns.
    - open_templates_tab / open_studio_tab / open_memory_tab / close_workspace_preview: apenas sob pedido explícito.
    - control_media_player: somente quando pedir para abrir/tocar TV, Rádio, Música ou buscar vídeo no YouTube.`;
 
@@ -602,7 +657,7 @@ function getFastThinkingConfig(model: string) {
 }
 
 function needsWebSearch(text: string): boolean {
-  return /\b(pesquis|busca|buscar|procure|google|not[íi]cia|pre[çc]o|cota[çc][ãa]o|d[óo]lar|clima|tempo|previs[ãa]o|hoje|agora|link|site oficial|quem [ée]|placar|resultado|campeonato|endere[çc]o)\b/i.test(
+  return /\b(pesquis|busca|buscar|procure|google|not[íi]cia|elei[çc][ãa]o|elei[cç][õo]es|eleitoral|candidat|urna|presidente|governador|prefeito|senador|deputado|pre[çc]o|cota[çc][ãa]o|d[óo]lar|bitcoin|bolsa|ibovespa|selic|clima|tempo|previs[ãa]o|hoje|agora|2025|2026|tempo\s+real|link|site oficial|quem [ée]|placar|resultado|campeonato|endere[çc]o)\b/i.test(
     text,
   );
 }
@@ -614,7 +669,7 @@ function needsHeavyBuilder(text: string): boolean {
 }
 
 function mayNeedUiTools(text: string): boolean {
-  return /\b(abre|abrir|abra|crie|criar|cria|fa[çc]a|fazer|faz|monte|montar|construa|gere|mostra|mostre|toca|tocar|toque|liga|ativa|coloca|bota|poe|sintoniza|ouvir|assistir|ver|busca|buscar|procure|pesquis|edita|fecha|feche|pausa|para|desliga|pr[óo]xim|anterior|muta|silencia|foto|gps|mapa|r[áa]dio|m[úu]sica|tv|youtube|site|sistema|pdv|folha|ponto|modelo|est[úu]dio|mem[óo]ria|backup|link)\b/i.test(
+  return /\b(abre|abrir|abra|crie|criar|cria|fa[çc]a|fazer|faz|monte|montar|construa|gere|mostra|mostre|toca|tocar|toque|liga|ativa|coloca|bota|poe|sintoniza|ouvir|assistir|ver|edita|fecha|feche|tira|tire|oculta|pausa|para|desliga|pr[óo]xim|anterior|muta|silencia|foto|gps|mapa|turis|tur[íi]stic|flutuante|resposta|r[áa]dio|m[úu]sica|tv|youtube|site|sistema|pdv|folha|ponto|modelo|est[úu]dio|mem[óo]ria|backup|link)\b/i.test(
     text,
   );
 }
@@ -1069,7 +1124,74 @@ export async function runRobotMindStream(
       );
     }
 
-    // 2. Instant close workspace command
+    if (
+      /\b(atualizac|novidad|versao|sobre\s+(?:o\s+)?jhon|sobre\s+voce|sobre\s+ele|o\s+que\s+voce\s+faz|quais\s+(?:sao\s+)?(?:as\s+)?suas\s+func|o\s+que\s+tem\s+de\s+novo|me\s+fala\s+sobre\s+voce|quais\s+suas\s+atualizac)\b/i.test(
+        norm,
+      ) &&
+      !/\b(eleic|noticia|tempo|clima|preco|dolar|bitcoin|placar|jogo)\b/i.test(norm)
+    ) {
+      return emitFast(
+        `Estou na versão Dezembro 2026! Agora respondo em milissegundos com APIs paralelas e áudio rápido, só falo quando você pergunta, não abro a aba de resposta sem sua ordem e organizei TV ao Vivo, Rádio, Música e Pontos Turísticos 3D dentro da aba de mídia, além de pesquisa web ao vivo.`,
+        null,
+        null,
+        null,
+        'fast-updates-core',
+      );
+    }
+
+    // 2. Instant floating TV showcase toggle & close workspace commands
+    if (
+      /\b(mostra|mostrar|mostre|abre|abrir|abra|coloca|colocar|coloque|ativa|ativar|ative)\b.*\b(flutuante\s+da\s+tv|tv\s+flutuante|miniatura\s+da\s+tv)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        'Mostrei o flutuante da TV na tela principal.',
+        'open_tv_showcase',
+        null,
+        null,
+        'fast-tv-showcase-core',
+      );
+    }
+    if (
+      /\b(tira|tirar|tire|fecha|fechar|feche|oculta|ocultar|esconde|esconder|remove|remover)\b.*\b(flutuante\s+da\s+tv|tv\s+flutuante|miniatura\s+da\s+tv)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        'Ocultei o flutuante da TV. Ela segue disponível na aba TV ao Vivo.',
+        'close_tv_showcase',
+        null,
+        null,
+        'fast-tv-showcase-core',
+      );
+    }
+    if (
+      /\b(abre|abrir|abra|mostra|mostrar|mostre|ir para|vai para|ver)\b.*\b(ponto\s+turistico|pontos\s+turisticos|turismo)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        'Abri os Pontos Turísticos 3D dentro da aba de Rádio, Música e Vídeos.',
+        'open_tourism',
+        null,
+        null,
+        'fast-tourism-core',
+      );
+    }
+    if (
+      /\b(abre|abrir|abra|mostra|mostrar|mostre|ir para|vai para|ver)\b.*\b(aba\s+(?:de\s+)?resposta|painel\s+(?:de\s+)?resposta|ultima\s+resposta)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        'Abri a aba de resposta para você.',
+        'open_response',
+        null,
+        null,
+        'fast-response-tab-core',
+      );
+    }
     if (
       /\b(fecha|fechar|feche|esconder|ocultar)\b.*\b(aba|painel|terminal|janela|tela)\b/.test(
         norm,
@@ -1160,10 +1282,19 @@ export async function runRobotMindStream(
     return null;
   };
 
-  // Ultra-fast direct path on typed text commands (< 5ms - 650ms)
+  // Ultra-fast direct path on typed text OR verified browser voice hint (< 5ms - 650ms)
   if (effectiveMessage) {
     const fastDirect = await tryUltraFastCommandRoute(effectiveMessage);
     if (fastDirect) return fastDirect;
+  } else if (
+    params.audioBase64 &&
+    partialHint.length >= 3 &&
+    !/^(legendas?|inscreva-se|obrigado por assistir|amara\.org|subtitles?|music|aplausos|silencio|\W+)$/i.test(
+      partialHint,
+    )
+  ) {
+    const fastHintDirect = await tryUltraFastCommandRoute(partialHint, partialHint);
+    if (fastHintDirect) return fastHintDirect;
   }
 
   // Always keep Gemini + Multi-API Pool active (never lock voice/audio into offline bank)
@@ -1224,6 +1355,10 @@ Ouça o áudio completo abaixo com máxima atenção.
   const functionDeclarations = [
     openWorkspacePreviewDeclaration,
     closeWorkspaceDeclaration,
+    openResponseTabDeclaration,
+    openTourismTabDeclaration,
+    openTvShowcaseDeclaration,
+    closeTvShowcaseDeclaration,
     openMemoryTabDeclaration,
     openTemplatesTabDeclaration,
     openStudioTabDeclaration,
@@ -1394,7 +1529,7 @@ Ouça o áudio completo abaixo com máxima atenção.
       config: {
         systemInstruction: dynamicSystemInstruction,
         ...thinkingCfg,
-        maxOutputTokens: useBuilderFirst ? 8192 : 260,
+        maxOutputTokens: useBuilderFirst ? 8192 : 130,
         ...(activeTools.length > 0 ? { tools: activeTools } : {}),
         ...(useSearchTool
           ? { toolConfig: { includeServerSideToolInvocations: true } }
@@ -1740,17 +1875,38 @@ Ouça o áudio completo abaixo com máxima atenção.
       normalizedUserIntent,
     );
   const hasExplicitUiOrderVerb =
-    /\b(abre|abrir|abra|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver|mostra|mostrar|mostre|toca|tocar|toque|liga|ligar|ligue|ativa|ativar|ative|coloca|colocar|coloque|bota|botar|bote|poe|por|sintoniza|sintonizar|sintonize|quero ouvir|quero assistir|quero ver|assistir|busca|buscar|busque|procura|procurar|procure|pesquisa|pesquisar|pesquise|edita|editar|ver|fecha|fechar|feche|pausa|pausar|para|parar|desliga|desligar|proxima|proximo|anterior|muta|silencia)\b/.test(
+    /\b(abre|abrir|abra|mostra|mostrar|mostre|toca|tocar|toque|liga|ligar|ligue|ativa|ativar|ative|coloca|colocar|coloque|bota|botar|bote|poe|por|sintoniza|sintonizar|sintonize|quero ouvir|quero assistir|assistir|edita|editar|fecha|fechar|feche|tira|tirar|tire|oculta|ocultar|pausa|pausar|para|parar|desliga|desligar|proxima|proximo|anterior|muta|silencia)\b/.test(
       normalizedUserIntent,
     );
+  const explicitBuildOrder =
+    /\b(crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|desenvolver)\b/.test(
+      normalizedUserIntent,
+    ) &&
+    /\b(site|sistema|pdv|folha|ponto|loja|painel|dashboard|app|aplicativo|pagina|calculadora|preview)\b/.test(
+      normalizedUserIntent,
+    );
+  const explicitResponseTabOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre|exibe|exibir|vai para|ir para|ver)\b.*\b(aba\s+(?:de\s+)?resposta|painel\s+(?:de\s+)?resposta|ultima\s+resposta|aba\s+documento)\b/i.test(
+      normalizedUserIntent,
+    ) && !isProhibitingOpen;
+  const explicitLinksTabOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(aba\s+(?:de\s+)?links|painel\s+(?:de\s+)?links|os\s+links)\b/i.test(
+      normalizedUserIntent,
+    ) && !isProhibitingOpen;
+  const explicitTerminalOrder =
+    /\b(abre|abrir|abra|mostra|mostrar|mostre|gera|gerar|cria|criar)\b.*\b(terminal|codigo|script|aba\s+codigo)\b/i.test(
+      normalizedUserIntent,
+    ) && !isProhibitingOpen;
   const canExecuteUiOpen =
-    hasRealUserRequest && !isProhibitingOpen && hasExplicitUiOrderVerb;
+    hasRealUserRequest &&
+    !isProhibitingOpen &&
+    (hasExplicitUiOrderVerb || explicitBuildOrder);
 
   if (collectedCalls.length > 0 && hasRealUserRequest) {
     for (const call of collectedCalls) {
       const args = (call.args ?? {}) as Record<string, unknown>;
       if (call.name === 'open_workspace_preview') {
-        if (!canExecuteUiOpen) continue;
+        if (isProhibitingOpen) continue;
         const rawMode = String(args.mode ?? 'document');
         const mode: WorkspacePayload['mode'] =
           rawMode === 'preview' ||
@@ -1759,6 +1915,19 @@ Ouça o áudio completo abaixo com máxima atenção.
           rawMode === 'document'
             ? rawMode
             : 'document';
+
+        if (mode === 'document' && !explicitResponseTabOrder) {
+          continue;
+        }
+        if (mode === 'links' && !explicitLinksTabOrder) {
+          continue;
+        }
+        if (mode === 'terminal' && !explicitTerminalOrder) {
+          continue;
+        }
+        if (mode === 'preview' && !explicitBuildOrder && !hasExplicitUiOrderVerb) {
+          continue;
+        }
 
         workspaceArtifact = {
           title: String(args.title ?? 'Criação de Jhon').slice(0, 160),
@@ -1774,9 +1943,21 @@ Ouça o áudio completo abaixo com máxima atenção.
           summary: String(args.summary ?? '').slice(0, 4000),
           links: [],
         };
-        action = 'open_workspace';
+        action = mode === 'document' ? 'open_response' : 'open_workspace';
       } else if (call.name === 'close_workspace_preview') {
         action = 'close_workspace';
+      } else if (call.name === 'open_response_tab') {
+        if (!explicitResponseTabOrder) continue;
+        action = 'open_response';
+      } else if (call.name === 'open_tourism_tab') {
+        if (!canExecuteUiOpen) continue;
+        action = 'open_tourism';
+      } else if (call.name === 'open_tv_showcase') {
+        if (!canExecuteUiOpen) continue;
+        action = 'open_tv_showcase';
+      } else if (call.name === 'close_tv_showcase') {
+        if (!canExecuteUiOpen) continue;
+        action = 'close_tv_showcase';
       } else if (call.name === 'open_memory_tab') {
         if (!canExecuteUiOpen) continue;
         action = 'open_memory';
@@ -1960,7 +2141,7 @@ Ouça o áudio completo abaixo com máxima atenção.
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
   const mainExplicitLinksOrder =
-    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/.test(
+    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(aba\s+(?:de\s+)?links|painel\s+(?:de\s+)?links|os\s+links)\b/.test(
       mainUserNorm,
     );
 
@@ -1972,7 +2153,8 @@ Ouça o áudio completo abaixo com máxima atenção.
     action !== 'close_workspace' &&
     action !== 'open_photos' &&
     action !== 'open_gps' &&
-    action !== 'open_media'
+    action !== 'open_media' &&
+    action !== 'open_tourism'
   ) {
     workspaceArtifact = {
       title: `Pesquisa de ${effectiveName}`,
@@ -1998,17 +2180,25 @@ Ouça o áudio completo abaixo com máxima atenção.
           ? workspaceArtifact.summary
             ? workspaceArtifact.summary.split(/(?<=[.!?])\s+/).slice(0, 2).join(' ')
             : `Pronto, abri ${workspaceArtifact.title} no terminal para você.`
-          : action === 'open_gps'
-            ? 'Abri o mapa GPS ao vivo na aba Preview para você.'
-            : action === 'open_templates'
-              ? 'Abri os modelos de sites e as opções de gerenciamento para você escolher.'
-              : action === 'open_studio'
-                ? 'Abri o estúdio de edição de foto e vídeo para você.'
-                : action === 'open_memory'
-                  ? 'Abri a aba de memória e backup para você.'
-                  : action === 'close_workspace'
-                    ? 'Pronto, fechei o terminal para você.'
-                    : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
+          : action === 'open_tourism'
+            ? 'Abri os Pontos Turísticos 3D dentro da aba de Rádio, Música e Vídeos.'
+            : action === 'open_tv_showcase'
+              ? 'Mostrei o flutuante da TV na tela principal.'
+              : action === 'close_tv_showcase'
+                ? 'Ocultei o flutuante da TV da tela principal.'
+                : action === 'open_response'
+                  ? 'Abri a aba de resposta para você.'
+                  : action === 'open_gps'
+                    ? 'Abri o mapa GPS ao vivo na aba Preview para você.'
+                    : action === 'open_templates'
+                      ? 'Abri os modelos de sites e as opções de gerenciamento para você escolher.'
+                      : action === 'open_studio'
+                        ? 'Abri o estúdio de edição de foto e vídeo para você.'
+                        : action === 'open_memory'
+                          ? 'Abri a aba de memória e backup para você.'
+                          : action === 'close_workspace'
+                            ? 'Pronto, fechei o terminal para você.'
+                            : `Oi, eu sou o ${effectiveName}. Pode falar comigo.`;
   }
 
   // Auto-save live Gemini research & response into Jhon's persistent backup database

@@ -10,6 +10,7 @@ import {
   Camera,
   Check,
   Code2,
+  Compass,
   Copy,
   Database,
   Download,
@@ -82,6 +83,7 @@ import type {
   WorkspaceArtifact,
   WorkspaceTabMode,
 } from '../types/hologram';
+import { FloatingTvShowcaseWidget } from './FloatingTvShowcaseWidget';
 import { GpsMapPreview } from './GpsMapPreview';
 import { MediaStudio } from './MediaStudio';
 import { MiniRobotAssistant } from './MiniRobotAssistant';
@@ -151,7 +153,8 @@ interface WorkspaceDrawerProps {
   onOpenPaywall: (reason: 'search_limit' | 'package_locked') => void;
   apiRouterStatus: ApiRouterStatus | null;
   pwaInstall: PWAInstallState;
-  onOpenMedia?: (mode: MediaMode) => void;
+  onOpenMedia?: (mode: MediaMode | 'tourism', query?: string) => void;
+  onShowFloatingTv?: () => void;
 }
 
 const DEFAULT_ADMIN_CFG: AdminConfig = {
@@ -215,6 +218,7 @@ export function WorkspaceDrawer({
   apiRouterStatus,
   pwaInstall,
   onOpenMedia,
+  onShowFloatingTv,
 }: WorkspaceDrawerProps) {
   const [copied, setCopied] = useState(false);
   const [copiedLinkId, setCopiedLinkId] = useState<string | null>(null);
@@ -689,14 +693,24 @@ export function WorkspaceDrawer({
           );
         })}
         {onOpenMedia && (
-          <button
-            type="button"
-            onClick={() => onOpenMedia('tv')}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 transition-colors whitespace-nowrap shrink-0"
-          >
-            <Tv className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>TV & Rádio</span>
-          </button>
+          <>
+            <button
+              type="button"
+              onClick={() => onOpenMedia('tv')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-medium text-emerald-200 bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/35 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Tv className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>TV & Rádio</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenMedia('tourism')}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-[34px] rounded-lg text-xs font-medium text-sky-200 bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/35 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Pontos Turísticos</span>
+            </button>
+          </>
         )}
       </div>
 
@@ -860,6 +874,14 @@ export function WorkspaceDrawer({
                   })}
                 </div>
               </div>
+            )}
+
+            {onOpenMedia && (
+              <FloatingTvShowcaseWidget
+                variant="embedded"
+                onSelectChannel={(mode, query) => onOpenMedia(mode, query)}
+                onToggleFloatingRequest={onShowFloatingTv}
+              />
             )}
           </div>
         )}

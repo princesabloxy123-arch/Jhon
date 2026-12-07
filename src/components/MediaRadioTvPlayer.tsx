@@ -8,6 +8,7 @@ import {
 } from 'react';
 import Hls from 'hls.js';
 import {
+  Compass,
   Disc3,
   Info,
   ListMusic,
@@ -27,14 +28,30 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CitySearchResult,
   MediaCommandPayload,
   MediaItem,
   MediaMode,
+  TouristSpotItem,
 } from '../types/hologram';
+import { FloatingGpsWidget } from './FloatingGpsWidget';
+import { FloatingTvShowcaseWidget } from './FloatingTvShowcaseWidget';
+
+export type MediaPlayerTab = MediaMode | 'tourism';
 
 export interface IncomingMediaCommand {
   seq: number;
   payload: MediaCommandPayload;
+}
+
+export interface MediaTourismProps {
+  userLocation: { lat: number; lng: number } | null;
+  citySearch: CitySearchResult | null;
+  onUpdateUserLocation: (coords: { lat: number; lng: number }) => void;
+  onUpdateCitySearch: (result: CitySearchResult) => void;
+  onOpenGpsTab: () => void;
+  onAskJhonAboutSpot?: (spot: TouristSpotItem) => void;
+  onBeforePlaceSearch?: () => Promise<boolean>;
 }
 
 interface MediaRadioTvPlayerProps {
@@ -42,8 +59,11 @@ interface MediaRadioTvPlayerProps {
   onOpenChange: (open: boolean) => void;
   onMinimizedChange?: (minimized: boolean) => void;
   incomingCommand: IncomingMediaCommand | null;
+  requestedTab?: { seq: number; tab: MediaPlayerTab } | null;
   isRobotBusySpeaking: boolean;
   onBeforeSearch?: () => Promise<boolean>;
+  tourismProps?: MediaTourismProps;
+  onShowFloatingTv?: () => void;
 }
 
 const MODE_PRESETS: Record<MediaMode, Array<{ label: string; query: string }>> = {
@@ -103,12 +123,16 @@ export function MediaRadioTvPlayer({
   onOpenChange,
   onMinimizedChange,
   incomingCommand,
+  requestedTab,
   isRobotBusySpeaking,
   onBeforeSearch,
+  tourismProps,
+  onShowFloatingTv,
 }: MediaRadioTvPlayerProps) {
   const [minimized, setMinimized] = useState(false);
   const [theaterMode, setTheaterMode] = useState(false);
   const [mode, setMode] = useState<MediaMode>('radio');
+  const [playerTab, setPlayerTab] = useState<MediaPlayerTab>('radio');
   const [queue, setQueue] = useState<MediaItem[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [orderedSteps, setOrderedSteps] = useState<string[]>([]);
@@ -130,6 +154,7 @@ export function MediaRadioTvPlayer({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
   const lastHandledCmdSeqRef = useRef<number>(0);
+  const lastRequestedTabSeqRef = useRef<number>(0);
   const consecutiveErrorSkipsRef = useRef<number>(0);
   const radioReconnectAttemptsRef = useRef<number>(0);
   const stallTimerRef = useRef<number | null>(null);
@@ -263,9 +288,29 @@ export function MediaRadioTvPlayer({
     [onBeforeSearch],
   );
 
+  // Handle explicit external tab request (e.g. open 'tourism' directly)
+  useEffect(() => {
+    if (!requestedTab || requestedTab.seq === lastRequestedTabSeqRef.current) {
+      return;
+    }
+    lastRequestedTabSeqRef.current = requestedTab.seq;
+    onOpenChange(true);
+    setMinimized(false);
+    setPlayerTab(requestedTab.tab);
+    if (requestedTab.tab !== 'tourism') {
+      setMode(requestedTab.tab);
+    }
+  }, [requestedTab, onOpenChange]);
+
   // Load default catalog when opened manually for the first time on current mode
   useEffect(() => {
-    if (!open || queue.length > 0 || loading || hasInitialLoadedRef.current[mode]) {
+    if (
+      !open ||
+      playerTab === 'tourism' ||
+      queue.length > 0 ||
+      loading ||
+      hasInitialLoadedRef.current[mode]
+    ) {
       return;
     }
     void fetchMediaQueue({
@@ -273,7 +318,7 @@ export function MediaRadioTvPlayer({
       autoPlay: false,
       skipQuotaCheck: true,
     });
-  }, [open, mode, queue.length, loading, fetchMediaQueue]);
+  }, [open, playerTab, mode, queue.length, loading, fetchMediaQueue]);
 
   // Handle voice / robot incoming commands from App.tsx
   useEffect(() => {
@@ -354,6 +399,7 @@ export function MediaRadioTvPlayer({
     onOpenChange(true);
     setMinimized(false);
     setMode(cmd.mode);
+    setPlayerTab(cmd.mode);
     setStatusNotice(null);
     consecutiveErrorSkipsRef.current = 0;
 
@@ -668,13 +714,17 @@ export function MediaRadioTvPlayer({
     };
   }, [stopAllPlaybackElements]);
 
-  const handleSwitchMode = (nextMode: MediaMode) => {
-    setMode(nextMode);
+  const handleSwitchMode = (nextTab: MediaPlayerTab) => {
+    setPlayerTab(nextTab);
     setStatusNotice(null);
+    if (nextTab === 'tourism') {
+      return;
+    }
+    setMode(nextTab);
     setOrderedSteps([]);
     void fetchMediaQueue({
-      targetMode: nextMode,
-      autoPlay: nextMode === 'tv' || nextMode === 'radio',
+      targetMode: nextTab,
+      autoPlay: nextTab === 'tv' || nextTab === 'radio',
       skipQuotaCheck: true,
     });
   };
@@ -929,7 +979,9 @@ export function MediaRadioTvPlayer({
         {/* Header */}
         <div className="flex items-center justify-between gap-2 px-4 py-3 border-b border-white/10 bg-[#040814]">
           <div className="min-w-0 flex items-center gap-2.5">
-            {mode === 'tv' ? (
+            {playerTab === 'tourism' ? (
+              <Compass className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
+            ) : mode === 'tv' ? (
               <Tv className="w-4 h-4 text-sky-300 shrink-0" aria-hidden="true" />
             ) : mode === 'radio' ? (
               <Radio className="w-4 h-4 text-emerald-300 shrink-0" aria-hidden="true" />
@@ -944,10 +996,10 @@ export function MediaRadioTvPlayer({
             )}
             <div className="min-w-0">
               <h2 className="text-sm font-semibold text-white truncate">
-                Rádio, Música & TV ao Vivo
+                Rádio, Música, TV & Pontos Turísticos
               </h2>
               <p className="text-[11px] text-slate-400 truncate">
-                Peça por voz ou texto na ordem desejada
+                Mídia ao vivo, YouTube e turismo 3D organizados em abas
               </p>
             </div>
           </div>
@@ -1000,24 +1052,29 @@ export function MediaRadioTvPlayer({
         {/* Mode Switcher Tabs + Search */}
         <div className="px-4 py-2.5 border-b border-white/10 space-y-2.5 bg-[#050a16]">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
+            <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/5 border border-white/10">
               {(
                 [
                   { id: 'radio', label: 'Rádio ao Vivo', icon: Radio },
                   { id: 'music', label: 'Música & Fila', icon: Music2 },
                   { id: 'tv', label: 'TV ao Vivo', icon: Tv },
+                  ...(tourismProps
+                    ? [{ id: 'tourism' as const, label: 'Pontos Turísticos', icon: Compass }]
+                    : []),
                 ] as const
               ).map((tab) => {
                 const Icon = tab.icon;
-                const active = mode === tab.id;
+                const active = playerTab === tab.id;
                 return (
                   <button
                     key={tab.id}
                     type="button"
                     onClick={() => handleSwitchMode(tab.id)}
-                    className={`inline-flex items-center gap-1.5 px-3 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-sky-500/25 text-white border border-sky-400/45'
+                        ? tab.id === 'tourism'
+                          ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/45'
+                          : 'bg-sky-500/25 text-white border border-sky-400/45'
                         : 'text-slate-300 hover:text-white border border-transparent hover:bg-white/5'
                     }`}
                   >
@@ -1028,72 +1085,78 @@ export function MediaRadioTvPlayer({
               })}
             </div>
 
-            <button
-              type="button"
-              onClick={() => setAutoDuckOnSpeech((v) => !v)}
-              aria-pressed={autoDuckOnSpeech}
-              className={`px-2.5 min-h-[34px] rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                autoDuckOnSpeech
-                  ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
-                  : 'bg-white/5 border-white/10 text-slate-400'
-              }`}
-              title="Reduz o som da música/TV automaticamente quando você ou o Jhon falarem"
-            >
-              {autoDuckOnSpeech
-                ? 'Abaixa som ao falar: Ativo'
-                : 'Abaixa som ao falar: Desligado'}
-            </button>
-          </div>
-
-          <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
-            <div className="relative flex-1">
-              <Search
-                className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                value={searchDraft}
-                onChange={(e) => setSearchDraft(e.target.value)}
-                placeholder={
-                  mode === 'radio'
-                    ? 'Buscar rádio FM/AM ou estilo (ex: Jovem Pan, sertanejo)...'
-                    : mode === 'tv'
-                      ? 'Buscar canal de TV ou vídeo no YouTube (ex: Gospel YouTube, louvor, filmes)...'
-                      : 'Música, artista ou sequência separada por vírgula (ex: Gusttavo Lima, Alok)...'
-                }
-                className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#03060f] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
-              />
-            </div>
-            <button
-              type="submit"
-              disabled={loading || !searchDraft.trim()}
-              className="h-10 px-4 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
-            >
-              {loading ? 'Buscando...' : 'Tocar'}
-            </button>
-          </form>
-
-          {/* Preset Filter Controls */}
-          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-            {MODE_PRESETS[mode].map((preset) => (
+            {playerTab !== 'tourism' && (
               <button
-                key={preset.label}
                 type="button"
-                onClick={() => {
-                  setSearchDraft(preset.query);
-                  void fetchMediaQueue({
-                    targetMode: mode,
-                    query: preset.query,
-                    autoPlay: true,
-                  });
-                }}
-                className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 border border-white/10 hover:border-sky-400/40 text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                onClick={() => setAutoDuckOnSpeech((v) => !v)}
+                aria-pressed={autoDuckOnSpeech}
+                className={`px-2.5 min-h-[34px] rounded-lg border text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  autoDuckOnSpeech
+                    ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-200'
+                    : 'bg-white/5 border-white/10 text-slate-400'
+                }`}
+                title="Reduz o som da música/TV automaticamente quando você ou o Jhon falarem"
               >
-                {preset.label}
+                {autoDuckOnSpeech
+                  ? 'Abaixa som ao falar: Ativo'
+                  : 'Abaixa som ao falar: Desligado'}
               </button>
-            ))}
+            )}
           </div>
+
+          {playerTab !== 'tourism' && (
+            <>
+              <form onSubmit={handleSearchSubmit} className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <Search
+                    className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="text"
+                    value={searchDraft}
+                    onChange={(e) => setSearchDraft(e.target.value)}
+                    placeholder={
+                      mode === 'radio'
+                        ? 'Buscar rádio FM/AM ou estilo (ex: Jovem Pan, sertanejo)...'
+                        : mode === 'tv'
+                          ? 'Buscar canal de TV ou vídeo no YouTube (ex: Gospel YouTube, louvor, filmes)...'
+                          : 'Música, artista ou sequência separada por vírgula (ex: Gusttavo Lima, Alok)...'
+                    }
+                    className="w-full h-10 pl-9 pr-3 rounded-xl bg-[#03060f] border border-white/15 text-xs text-white placeholder:text-slate-500 focus:outline-none focus:border-sky-400/60"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={loading || !searchDraft.trim()}
+                  className="h-10 px-4 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 disabled:opacity-45 border border-sky-400/45 text-xs font-semibold text-white transition-colors whitespace-nowrap shrink-0"
+                >
+                  {loading ? 'Buscando...' : 'Tocar'}
+                </button>
+              </form>
+
+              {/* Preset Filter Controls */}
+              <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+                {MODE_PRESETS[mode].map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setSearchDraft(preset.query);
+                      void fetchMediaQueue({
+                        targetMode: mode,
+                        query: preset.query,
+                        autoPlay: true,
+                      });
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white/5 hover:bg-sky-500/20 border border-white/10 hover:border-sky-400/40 text-[11px] font-medium text-slate-200 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
 
         {/* Scrollable Body */}
@@ -1123,8 +1186,41 @@ export function MediaRadioTvPlayer({
             </div>
           )}
 
-          {/* Active Stage: Video (TV / YouTube) OR Audio Deck (Radio / Music) */}
-          {(isVideoItem && currentItem) || (mode === 'tv' && loading) ? (
+          {playerTab === 'tourism' && tourismProps ? (
+            <FloatingGpsWidget
+              variant="embedded"
+              userLocation={tourismProps.userLocation}
+              citySearch={tourismProps.citySearch}
+              onUpdateUserLocation={tourismProps.onUpdateUserLocation}
+              onUpdateCitySearch={tourismProps.onUpdateCitySearch}
+              onOpenGpsTab={() => {
+                onOpenChange(false);
+                tourismProps.onOpenGpsTab();
+              }}
+              onAskJhonAboutSpot={tourismProps.onAskJhonAboutSpot}
+              onBeforePlaceSearch={tourismProps.onBeforePlaceSearch}
+            />
+          ) : (
+            <>
+              {playerTab === 'tv' && (
+                <FloatingTvShowcaseWidget
+                  variant="embedded"
+                  onToggleFloatingRequest={onShowFloatingTv}
+                  onSelectChannel={(nextMode, nextQuery) => {
+                    setPlayerTab(nextMode);
+                    setMode(nextMode);
+                    setSearchDraft(nextQuery);
+                    void fetchMediaQueue({
+                      targetMode: nextMode,
+                      query: nextQuery,
+                      autoPlay: true,
+                    });
+                  }}
+                />
+              )}
+
+              {/* Active Stage: Video (TV / YouTube) OR Audio Deck (Radio / Music) */}
+              {(isVideoItem && currentItem) || (mode === 'tv' && loading) ? (
             <div className="space-y-2.5">
               <div className="relative w-full aspect-video rounded-xl overflow-hidden bg-black border border-white/10">
                 {loading && !currentItem ? (
@@ -1437,6 +1533,8 @@ export function MediaRadioTvPlayer({
               </div>
             )}
           </div>
+            </>
+          )}
         </div>
       </aside>
     </>

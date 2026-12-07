@@ -10,6 +10,7 @@ import {
   Radio,
   Shuffle,
   Tv,
+  X,
   Youtube,
 } from 'lucide-react';
 import type { MediaMode } from '../types/hologram';
@@ -142,12 +143,18 @@ const BUILTIN_SHOWCASE_ITEMS: ShowcaseChannelItem[] = [
 
 interface FloatingTvShowcaseWidgetProps {
   hidden?: boolean;
+  variant?: 'floating' | 'embedded';
   onSelectChannel: (mode: MediaMode, query: string) => void;
+  onDismissFloating?: () => void;
+  onToggleFloatingRequest?: () => void;
 }
 
 export function FloatingTvShowcaseWidget({
   hidden = false,
+  variant = 'floating',
   onSelectChannel,
+  onDismissFloating,
+  onToggleFloatingRequest,
 }: FloatingTvShowcaseWidgetProps) {
   const [currentIndex, setCurrentIndex] = useState<number>(() =>
     Math.floor(Math.random() * BUILTIN_SHOWCASE_ITEMS.length),
@@ -174,12 +181,12 @@ export function FloatingTvShowcaseWidget({
 
   // Rotate randomly every 10 seconds across all menus (TV, Films, Jornal, Videos, Music, Radio)
   useEffect(() => {
-    if (hidden || minimized) return;
+    if (hidden || (variant === 'floating' && minimized)) return;
     const timer = window.setInterval(() => {
       pickNextRandom();
     }, 10_000);
     return () => window.clearInterval(timer);
-  }, [hidden, minimized, pickNextRandom]);
+  }, [hidden, variant, minimized, pickNextRandom]);
 
   const KindIcon = useMemo(() => {
     switch (currentItem?.kind) {
@@ -202,6 +209,87 @@ export function FloatingTvShowcaseWidget({
 
   if (hidden || !currentItem) return null;
 
+  if (variant === 'embedded') {
+    return (
+      <div className="rounded-xl border border-sky-400/25 bg-[#081022] p-2.5 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-sky-200 min-w-0">
+            <Tv className="w-3.5 h-3.5 text-sky-300 shrink-0" aria-hidden="true" />
+            <span className="truncate">
+              Vitrine TV, Filmes, Jornal & Vídeos (gira a cada 10s)
+            </span>
+          </div>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={pickNextRandom}
+              title="Trocar destaque agora"
+              className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] text-slate-200 transition-colors"
+            >
+              <Shuffle className="w-3 h-3" aria-hidden="true" />
+              <span>Trocar</span>
+            </button>
+            {onToggleFloatingRequest && (
+              <button
+                type="button"
+                onClick={onToggleFloatingRequest}
+                title="Exibir mini TV flutuando na tela principal"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/40 text-[10px] font-medium text-sky-100 transition-colors"
+              >
+                <Maximize2 className="w-3 h-3" aria-hidden="true" />
+                <span>Flutuar</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
+          className="group relative w-full rounded-xl overflow-hidden border border-white/15 hover:border-sky-400/50 transition-all text-left flex items-center gap-3 p-2.5 bg-[#050a16]"
+        >
+          <div
+            className={`relative w-28 sm:w-36 aspect-video rounded-lg overflow-hidden shrink-0 bg-gradient-to-br ${currentItem.accentClass} flex items-center justify-center`}
+          >
+            {currentItem.artworkUrl ? (
+              <img
+                src={currentItem.artworkUrl}
+                alt={currentItem.title}
+                loading="lazy"
+                className="w-full h-full object-cover"
+              />
+            ) : (
+              <KindIcon className="w-6 h-6 text-sky-200" aria-hidden="true" />
+            )}
+            <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded bg-rose-600/85 text-[8px] font-bold text-white uppercase">
+              {currentItem.categoryLabel}
+            </span>
+          </div>
+
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="text-xs font-semibold text-white truncate">
+              {currentItem.title}
+            </p>
+            <p className="text-[11px] text-slate-400 truncate">
+              {currentItem.subtitle}
+            </p>
+            <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-300 group-hover:text-sky-200">
+              <Play className="w-3 h-3 fill-current" aria-hidden="true" />
+              <span>Abrir e assistir agora</span>
+            </span>
+          </div>
+
+          <div className="absolute bottom-0 inset-x-0 h-[2px] bg-white/10">
+            <div
+              key={cycleTick}
+              className="h-full bg-sky-400 origin-left animate-[tvShowcaseBar_10s_linear_1]"
+            />
+          </div>
+        </button>
+      </div>
+    );
+  }
+
   if (minimized) {
     return (
       <div className="inline-flex items-center gap-1.5 rounded-full bg-black/35 border border-white/20 px-2.5 py-1">
@@ -223,6 +311,17 @@ export function FloatingTvShowcaseWidget({
         >
           <Maximize2 className="w-3 h-3" />
         </button>
+        {onDismissFloating && (
+          <button
+            type="button"
+            onClick={onDismissFloating}
+            aria-label="Ocultar flutuante da TV"
+            title="Voltar para dentro das abas"
+            className="p-0.5 rounded-full text-slate-300 hover:text-rose-200 hover:bg-white/15"
+          >
+            <X className="w-3 h-3" />
+          </button>
+        )}
       </div>
     );
   }
@@ -267,11 +366,11 @@ export function FloatingTvShowcaseWidget({
       {/* Subtle Bottom Vignette ONLY for legible title overlay inside the screen */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
 
-      {/* Floating Transparent Top Overlays: Category + Quick Switch / Minimize */}
+      {/* Floating Transparent Top Overlays: Category + Quick Switch / Minimize / Dismiss */}
       <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 z-10">
         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/80 text-[9px] font-bold tracking-wide text-white shadow">
           <span className="w-1.5 h-1.5 rounded-full bg-white" />
-          <span className="truncate max-w-[120px] sm:max-w-[175px]">
+          <span className="truncate max-w-[110px] sm:max-w-[155px]">
             {currentItem.categoryLabel}
           </span>
         </span>
@@ -298,6 +397,17 @@ export function FloatingTvShowcaseWidget({
           >
             <Minimize2 className="w-3 h-3" />
           </button>
+          {onDismissFloating && (
+            <button
+              type="button"
+              onClick={onDismissFloating}
+              aria-label="Fechar flutuante da TV"
+              title="Ocultar flutuante (mantém dentro das abas)"
+              className="w-6 h-6 rounded-md bg-black/55 hover:bg-rose-500/80 text-white flex items-center justify-center transition-colors"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          )}
         </div>
       </div>
 

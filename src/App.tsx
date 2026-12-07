@@ -19,6 +19,7 @@ import {
 import {
   AudioLines,
   ChevronDown,
+  Compass,
   ImagePlus,
   LogIn,
   LogOut,
@@ -38,7 +39,6 @@ import {
 import { AccessPaywallModal } from './components/AccessPaywallModal';
 import { AdminMasterModal } from './components/AdminMasterModal';
 import { AuthRegistrationModal } from './components/AuthRegistrationModal';
-import { FloatingGpsWidget } from './components/FloatingGpsWidget';
 import { FloatingIntroVideoWidget } from './components/FloatingIntroVideoWidget';
 import { FloatingSmartTips } from './components/FloatingSmartTips';
 import { FloatingTvShowcaseWidget } from './components/FloatingTvShowcaseWidget';
@@ -46,6 +46,7 @@ import { HologramCanvas } from './components/HologramCanvas';
 import {
   MediaRadioTvPlayer,
   type IncomingMediaCommand,
+  type MediaPlayerTab,
 } from './components/MediaRadioTvPlayer';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { PWAInstallButton } from './components/PWAInstallButton';
@@ -125,6 +126,10 @@ interface ThinkApiResponse {
   action?:
     | 'open_workspace'
     | 'close_workspace'
+    | 'open_response'
+    | 'open_tourism'
+    | 'open_tv_showcase'
+    | 'close_tv_showcase'
     | 'open_memory'
     | 'open_templates'
     | 'open_studio'
@@ -233,13 +238,35 @@ export default function App() {
     useState<ApiRouterStatus | null>(null);
   const [mediaPlayerOpen, setMediaPlayerOpen] = useState(false);
   const [mediaPlayerMinimized, setMediaPlayerMinimized] = useState(false);
+  const [tvShowcaseFloating, setTvShowcaseFloating] = useState(false);
   const [incomingMediaCommand, setIncomingMediaCommand] =
     useState<IncomingMediaCommand | null>(null);
+  const [mediaTabRequest, setMediaTabRequest] = useState<{
+    seq: number;
+    tab: MediaPlayerTab;
+  } | null>(null);
   const mediaCmdSeqRef = useRef(0);
+  const mediaTabSeqRef = useRef(0);
   const pwaInstall = usePWAInstall();
 
   const handleOpenMediaMode = useCallback(
-    (targetMode: MediaMode, customQuery?: string) => {
+    (targetMode: MediaPlayerTab, customQuery?: string) => {
+      if (targetMode === 'tourism') {
+        mediaTabSeqRef.current += 1;
+        setMediaTabRequest({
+          seq: mediaTabSeqRef.current,
+          tab: 'tourism',
+        });
+        setWorkspaceOpen(false);
+        setMediaPlayerOpen(true);
+        return;
+      }
+
+      mediaTabSeqRef.current += 1;
+      setMediaTabRequest({
+        seq: mediaTabSeqRef.current,
+        tab: targetMode,
+      });
       mediaCmdSeqRef.current += 1;
       setIncomingMediaCommand({
         seq: mediaCmdSeqRef.current,
@@ -800,19 +827,7 @@ export default function App() {
     return true;
   }, []);
 
-  const [activeQuestionMs, setActiveQuestionMs] = useState<number | null>(null);
-  const [lastTurnTiming, setLastTurnTiming] = useState<{
-    questionMs: number | null;
-    responseMs: number;
-  } | null>(null);
   const processStartedAtRef = useRef<number | null>(null);
-
-  const showTurnTimingHud = useCallback(
-    (questionMs: number | null, responseMs: number) => {
-      setLastTurnTiming({ questionMs, responseMs });
-    },
-    [],
-  );
 
   const isGenuineSpokenQuestion = useCallback(
     (transcript?: string | null, res?: ThinkApiResponse | null): boolean => {
@@ -820,7 +835,10 @@ export default function App() {
       if (clean.length < 2) return false;
       if (
         /^(\[?sil[eê]ncio\]?|comando de voz|\.{2,}|…)$/i.test(clean) ||
-        /\[?sil[eê]ncio\]?/i.test(clean)
+        /\[?sil[eê]ncio\]?/i.test(clean) ||
+        /^(legendas?|inscreva-se|obrigado por assistir|amara\.org|subtitles?|aplausos|m[uú]sica|\W+)$/i.test(
+          clean,
+        )
       ) {
         return false;
       }
@@ -856,7 +874,6 @@ export default function App() {
 
       if (!options?.skipVisualApply) {
         let savedArtifact: WorkspaceArtifact | null = null;
-        let handledTab = false;
 
         if (data.mediaCommand) {
           mediaCmdSeqRef.current += 1;
@@ -867,7 +884,6 @@ export default function App() {
           if (data.mediaCommand.action !== 'close') {
             setMediaPlayerOpen(true);
           }
-          handledTab = true;
         }
 
         if (data.citySearchResult) {
@@ -875,10 +891,11 @@ export default function App() {
             window.dispatchEvent(new CustomEvent('gmp-quota-exceeded'));
           } else {
             setCitySearch(data.citySearchResult);
-            setActiveTab('preview');
-            setPreviewSubMode(data.action === 'open_gps' ? 'gps' : 'photos');
-            setWorkspaceOpen(true);
-            handledTab = true;
+            if (data.action === 'open_gps' || data.action === 'open_photos') {
+              setActiveTab('preview');
+              setPreviewSubMode(data.action === 'open_gps' ? 'gps' : 'photos');
+              setWorkspaceOpen(true);
+            }
           }
         }
 
@@ -920,49 +937,54 @@ export default function App() {
               .catch(() => {});
             setPreviewSubMode('site');
             setActiveTab('preview');
-          } else {
+            setWorkspaceOpen(true);
+          } else if (savedArtifact.mode !== 'document') {
             setActiveSiteId(null);
             setPreviewSubMode('site');
-            setActiveTab(
-              savedArtifact.mode === 'document' ? 'response' : savedArtifact.mode,
-            );
+            setActiveTab(savedArtifact.mode);
+            setWorkspaceOpen(true);
+          } else if (data.action === 'open_response') {
+            setActiveTab('response');
+            setWorkspaceOpen(true);
           }
-          setWorkspaceOpen(true);
-          handledTab = true;
 
           if (activeUid) {
             void saveWorkspaceArtifactToDb(activeUid, savedArtifact).catch((e) =>
               console.error(e),
             );
           }
+        } else if (data.action === 'open_response') {
+          setActiveTab('response');
+          setWorkspaceOpen(true);
+        } else if (data.action === 'open_tourism') {
+          handleOpenMediaMode('tourism');
+        } else if (data.action === 'open_tv_showcase') {
+          setMediaPlayerOpen(false);
+          setWorkspaceOpen(false);
+          setTvShowcaseFloating(true);
+        } else if (data.action === 'close_tv_showcase') {
+          setTvShowcaseFloating(false);
         } else if (data.action === 'open_gps') {
           setActiveTab('preview');
           setPreviewSubMode('gps');
           setWorkspaceOpen(true);
-          handledTab = true;
         } else if (data.action === 'open_photos') {
           setActiveTab('preview');
           setPreviewSubMode('photos');
           setWorkspaceOpen(true);
-          handledTab = true;
         } else if (data.action === 'open_memory') {
           setActiveTab('memory');
           setWorkspaceOpen(true);
-          handledTab = true;
         } else if (data.action === 'open_templates') {
           setActiveTab('templates');
           setWorkspaceOpen(true);
-          handledTab = true;
         } else if (data.action === 'open_studio') {
           setActiveTab('studio');
           setWorkspaceOpen(true);
-          handledTab = true;
         } else if (data.action === 'close_workspace') {
           setWorkspaceOpen(false);
-          handledTab = true;
         } else if (data.action === 'open_media') {
           setMediaPlayerOpen(true);
-          handledTab = true;
         }
 
         const computedProcessMs =
@@ -989,18 +1011,8 @@ export default function App() {
           );
         }
 
-        const hasGenuineQuestion =
-          Boolean(options?.hasRealQuestion) &&
-          data.activeRouter !== 'backup-kb-voice-ready' &&
-          !/\[?sil[eê]ncio\]?/i.test(replyText);
-
-        if (hasGenuineQuestion && typeof computedProcessMs === 'number') {
-          showTurnTimingHud(options?.questionMs ?? null, computedProcessMs);
-        }
-
         // Finaliza processamento (cérebro 3D some) sem abrir a aba de resposta automaticamente
         processStartedAtRef.current = null;
-        setActiveQuestionMs(null);
         setIsThinking(false);
 
         // Mantém microfone pausado enquanto finaliza entrega antes de falar
@@ -1026,7 +1038,7 @@ export default function App() {
         setTurnPhase('idle');
       }
     },
-    [showTurnTimingHud],
+    [handleOpenMediaMode],
   );
 
   const fetchThinkStream = useCallback(
@@ -1134,7 +1146,6 @@ export default function App() {
       if (!allowed) return;
 
       processStartedAtRef.current = performance.now();
-      setActiveQuestionMs(null);
       setTurnPhase('processing');
       setIsThinking(true);
 
@@ -1202,7 +1213,6 @@ export default function App() {
         });
       } catch (err) {
         processStartedAtRef.current = null;
-        setActiveQuestionMs(null);
         setIsThinking(false);
         const errText =
           err instanceof Error
@@ -1274,7 +1284,6 @@ export default function App() {
 
       try {
         processStartedAtRef.current = performance.now();
-        setActiveQuestionMs(meta.speechDurationMs);
         setTurnPhase('processing');
         setIsThinking(true);
 
@@ -1369,43 +1378,22 @@ export default function App() {
 
         if (isSilenceReply) {
           processStartedAtRef.current = null;
-          setActiveQuestionMs(null);
           setTurnPhase('idle');
           setIsThinking(false);
           return;
         }
 
-        // If Gemini/API was unavailable and no SpeechRecognition hint existed, throttle spoken alert (never repeat every few seconds)
+        // Nunca falar avisos sozinho quando não houve pergunta real
         if (doneResult.activeRouter === 'backup-kb-voice-ready') {
           processStartedAtRef.current = null;
-          setActiveQuestionMs(null);
           setIsThinking(false);
           const isOverloadNotice = /alta demanda|limite tempor[áa]rio|inst[áa]vel/i.test(
             rawReply,
           );
-          setSideMicNotice(
-            isOverloadNotice
-              ? 'IA em alta demanda agora — fale de novo ou digite sua pergunta'
-              : 'Fale mais perto do mic ou digite sua pergunta',
-          );
-          const nowMs = Date.now();
-          const shouldSpeakNotice =
-            meta.speechDurationMs >= 850 &&
-            speakerEnabledRef.current &&
-            nowMs - lastVoiceReadySpokenAtRef.current >= 45_000;
-          if (shouldSpeakNotice) {
-            lastVoiceReadySpokenAtRef.current = nowMs;
-            setTurnPhase('speaking');
-            setIsSpeaking(true);
-            try {
-              await playAudioRef.current(null, rawReply);
-            } finally {
-              setIsSpeaking(false);
-              setTurnPhase('idle');
-            }
-          } else {
-            setTurnPhase('idle');
+          if (isOverloadNotice) {
+            setSideMicNotice('IA em alta demanda agora — fale de novo ou digite sua pergunta');
           }
+          setTurnPhase('idle');
           return;
         }
 
@@ -1421,7 +1409,6 @@ export default function App() {
         });
       } catch (err) {
         processStartedAtRef.current = null;
-        setActiveQuestionMs(null);
         setIsThinking(false);
         const errText =
           err instanceof Error
@@ -1882,7 +1869,7 @@ export default function App() {
             }}
           />
 
-          {/* Bottom-Right Floating Stack: Mini Intro Video right above GPS 3D Tourism (behind bottom icons) */}
+          {/* Bottom-Right Floating Mini Intro Video (behind bottom icons) */}
           <div className="fixed bottom-0.5 right-1.5 sm:bottom-1 sm:right-3 z-10 flex flex-col items-end gap-1.5 pointer-events-none">
             <FloatingIntroVideoWidget
               src="/assets/aistudio/intro-jhon-v2.mp4"
@@ -1893,38 +1880,41 @@ export default function App() {
               onActiveChange={setIntroVideoActive}
               stacked
             />
-
-            <FloatingGpsWidget
-              stacked
-              hidden={Boolean(modalBlockingMainMic || workspaceOpen || mediaPlayerOpen)}
-              userLocation={userLocation}
-              citySearch={citySearch}
-              onUpdateUserLocation={setUserLocation}
-              onUpdateCitySearch={setCitySearch}
-              onBeforePlaceSearch={consumeSearchQuota}
-              onOpenGpsTab={() => {
-                setActiveTab('preview');
-                setPreviewSubMode('gps');
-                setWorkspaceOpen(true);
-              }}
-              onAskJhonAboutSpot={(spot) => {
-                void processUserPrompt(
-                  `Me dê um resumo turístico e dicas de visitação sobre ${spot.name} (${spot.address}).`,
-                );
-              }}
-            />
           </div>
 
-          {/* Floating Music, Live Radio & Live Open TV Player */}
+          {/* Floating Music, Live Radio, Live Open TV & Pontos Turísticos Player */}
           <MediaRadioTvPlayer
             open={mediaPlayerOpen}
             onOpenChange={setMediaPlayerOpen}
             onMinimizedChange={setMediaPlayerMinimized}
             incomingCommand={incomingMediaCommand}
+            requestedTab={mediaTabRequest}
             isRobotBusySpeaking={Boolean(
               isSpeaking || isHearingSpeech || isThinking || turnPhase === 'speaking',
             )}
             onBeforeSearch={consumeSearchQuota}
+            tourismProps={{
+              userLocation,
+              citySearch,
+              onUpdateUserLocation: setUserLocation,
+              onUpdateCitySearch: setCitySearch,
+              onBeforePlaceSearch: consumeSearchQuota,
+              onOpenGpsTab: () => {
+                setMediaPlayerOpen(false);
+                setActiveTab('preview');
+                setPreviewSubMode('gps');
+                setWorkspaceOpen(true);
+              },
+              onAskJhonAboutSpot: (spot) => {
+                void processUserPrompt(
+                  `Me dê um resumo turístico e dicas de visitação sobre ${spot.name} (${spot.address}).`,
+                );
+              },
+            }}
+            onShowFloatingTv={() => {
+              setMediaPlayerOpen(false);
+              setTvShowcaseFloating(true);
+            }}
           />
 
           {/* Unified Top Axis Grid: Row 1 (Install, Radio, Email, Admin) + Row 2 (Transparent TV Screen & Voice Status/Mic) */}
@@ -2052,14 +2042,17 @@ export default function App() {
               <div className="flex flex-col items-start gap-2 min-w-0 pointer-events-none">
                 {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
                   <>
-                    <div className="pointer-events-auto">
-                      <FloatingTvShowcaseWidget
-                        hidden={Boolean(mediaPlayerOpen || workspaceOpen || modalBlockingMainMic)}
-                        onSelectChannel={(mode, query) => {
-                          handleOpenMediaMode(mode, query);
-                        }}
-                      />
-                    </div>
+                    {tvShowcaseFloating && (
+                      <div className="pointer-events-auto">
+                        <FloatingTvShowcaseWidget
+                          hidden={Boolean(mediaPlayerOpen || workspaceOpen || modalBlockingMainMic)}
+                          onDismissFloating={() => setTvShowcaseFloating(false)}
+                          onSelectChannel={(mode, query) => {
+                            handleOpenMediaMode(mode, query);
+                          }}
+                        />
+                      </div>
+                    )}
 
                     {authChecked &&
                       !isRegisteredUser &&
@@ -2280,61 +2273,6 @@ export default function App() {
             </div>
           </div>
 
-          {/* Calm Sequential Turn & Timing Summary anchored safely at open bottom-center */}
-          {isHearingSpeech ||
-          isThinking ||
-          isSpeaking ||
-          turnPhase !== 'idle' ||
-          lastTurnTiming ? (
-            <div
-              role="status"
-              aria-live="polite"
-              className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100vw-210px)] max-w-sm px-3.5 py-2 rounded-2xl bg-[#070d1c]/88 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none hidden sm:block"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                {isHearingSpeech ? (
-                  <span className="font-semibold text-emerald-300">
-                    Ouvindo sua pergunta no microfone...
-                  </span>
-                ) : activeQuestionMs !== null ? (
-                  <span className="font-semibold text-emerald-300">
-                    Pergunta: {(activeQuestionMs / 1000).toFixed(2).replace('.', ',')}s
-                  </span>
-                ) : lastTurnTiming?.questionMs ? (
-                  <span className="font-semibold text-emerald-300">
-                    Pergunta:{' '}
-                    {(lastTurnTiming.questionMs / 1000)
-                      .toFixed(2)
-                      .replace('.', ',')}
-                    s
-                  </span>
-                ) : (
-                  <span className="font-semibold text-sky-300">
-                    {platformConfig.robotName}
-                  </span>
-                )}
-
-                {isHearingSpeech ? (
-                  <span className="font-medium text-slate-300">
-                    Aguardando finalizar
-                  </span>
-                ) : turnPhase === 'processing' || isThinking ? (
-                  <span className="font-semibold text-sky-300">
-                    Processando resposta...
-                  </span>
-                ) : lastTurnTiming ? (
-                  <span className="font-semibold text-sky-200">
-                    Resposta em{' '}
-                    {(lastTurnTiming.responseMs / 1000)
-                      .toFixed(2)
-                      .replace('.', ',')}
-                    s
-                  </span>
-                ) : null}
-              </div>
-            </div>
-          ) : null}
-
           {/* Hidden Photo/Video File Input */}
           <input
             ref={mediaInputRef}
@@ -2465,6 +2403,21 @@ export default function App() {
 
             <button
               type="button"
+              onClick={() => handleOpenMediaMode('tourism')}
+              aria-pressed={mediaPlayerOpen && mediaTabRequest?.tab === 'tourism'}
+              aria-label="Abrir Pontos Turísticos"
+              title="Pontos Turísticos"
+              className={`w-10 h-10 sm:w-12 sm:h-12 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400 ${
+                mediaPlayerOpen && mediaTabRequest?.tab === 'tourism'
+                  ? 'bg-emerald-400/25 border-emerald-300 text-white shadow-[0_0_22px_rgba(16,185,129,0.45)]'
+                  : 'bg-[#070d1c]/88 border-emerald-400/40 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_18px_rgba(16,185,129,0.2)]'
+              }`}
+            >
+              <Compass className="w-5 h-5" aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setWorkspaceOpen((o) => !o)}
               aria-pressed={workspaceOpen}
               title="Painel, GPS, Fotos e Modelos"
@@ -2538,6 +2491,10 @@ export default function App() {
           apiRouterStatus={apiRouterStatus}
           pwaInstall={pwaInstall}
           onOpenMedia={handleOpenMediaMode}
+          onShowFloatingTv={() => {
+            setWorkspaceOpen(false);
+            setTvShowcaseFloating(true);
+          }}
         />
 
         {/* On-Demand Email Login & Firebase User Registration Modal (Unlocks 100%) */}

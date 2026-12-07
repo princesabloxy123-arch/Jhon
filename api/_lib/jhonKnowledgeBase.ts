@@ -34,12 +34,16 @@ export interface LearnedQaEntry {
   action?:
     | 'open_workspace'
     | 'close_workspace'
+    | 'open_response'
     | 'open_memory'
     | 'open_templates'
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
     | 'open_media'
+    | 'open_tourism'
+    | 'open_tv_showcase'
+    | 'close_tv_showcase'
     | null;
   links?: KbLink[];
   category: string;
@@ -63,12 +67,16 @@ export interface BackupKbQueryResult {
   action:
     | 'open_workspace'
     | 'close_workspace'
+    | 'open_response'
     | 'open_memory'
     | 'open_templates'
     | 'open_studio'
     | 'open_gps'
     | 'open_photos'
     | 'open_media'
+    | 'open_tourism'
+    | 'open_tv_showcase'
+    | 'close_tv_showcase'
     | null;
   activeRouter: string;
   matchedCategory: string;
@@ -299,16 +307,60 @@ const CURATED_CORE_QA: CuratedQa[] = [
     patterns: [/\b(quem e voce|qual (o )?seu nome|como voce se chama|se apresente|voce e o jhon)\b/i],
     keywords: ['nome', 'jhon', 'robo', 'holografico', 'quem'],
     answer:
-      'Eu sou o Jhon, seu robô holográfico em 3D. Posso conversar em português, criar sites e sistemas gerenciais completos como PDV, folha de pagamento e controle de ponto, abrir GPS ao vivo, buscar fotos de cidades, editar mídia e consultar meu banco de 105 mil perguntas e respostas.',
+      'Eu sou o Jhon (versão Dezembro 2026), seu robô holográfico 3D em tempo real. Respondo por voz ultrarrápida multi-API, faço pesquisa web atualizada, toco Rádio, Música e TV ao Vivo com Pontos Turísticos 3D dentro da aba de mídia, crio sites e sistemas completos e só abro abas quando você mandar.',
     category: 'Identidade',
+  },
+  {
+    id: 'core_updates_2026',
+    patterns: [/\b(atualizac|novidad|versao|sobre o jhon|sobre voce|o que tem de novo|sobre ele)\b/i],
+    keywords: ['atualizacoes', 'novidades', 'versao', 'jhon', 'melhorias', 'recursos'],
+    answer:
+      'Estou na atualização de Dezembro de 2026! Agora respondo em milissegundos via corrida paralela Gemini + APIs Custom de áudio, só falo quando você pergunta, nunca abro a aba de resposta sem sua ordem e organizei Rádio, Música, TV e Pontos Turísticos 3D dentro da aba de mídia, com busca web ao vivo inclusive para notícias e eleições.',
+    category: 'Atualizações do Jhon',
   },
   {
     id: 'core_greeting',
     patterns: [/^\s*(oi|ola|bom dia|boa tarde|boa noite|e ai|tudo bem|fala jhon|oi jhon)[!.,?\s]*$/i],
     keywords: ['oi', 'ola', 'bom dia', 'boa tarde', 'boa noite', 'tudo bem'],
     answer:
-      'Olá! Eu sou o Jhon e estou pronto para ajudar você. Pode pedir para criar um site ou sistema PDV, calcular folha ou ponto, abrir o GPS, ver modelos prontos ou tirar dúvidas sobre qualquer recurso da plataforma.',
+      'Olá! Aqui é o Jhon. Estou pronto em alta velocidade para conversar, pesquisar na web ou abrir TV, Rádio, Pontos Turísticos e sistemas quando você pedir.',
     category: 'Saudação',
+  },
+  {
+    id: 'core_tourism',
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|ver)\b.*\b(ponto turistico|pontos turisticos|turismo)\b/i],
+    keywords: ['pontos', 'turisticos', 'turismo', 'globo', 'viagem'],
+    answer:
+      'Abri os Pontos Turísticos 3D dentro da aba de Rádio, Música e Vídeos para você explorar sem poluir a tela.',
+    action: 'open_tourism',
+    category: 'Pontos Turísticos',
+  },
+  {
+    id: 'core_tv_showcase_show',
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|coloca|coloque|ativa|ative)\b.*\b(flutuante da tv|tv flutuante|miniatura da tv)\b/i],
+    keywords: ['flutuante', 'tv', 'miniatura', 'mostrar'],
+    answer:
+      'Mostrei a miniatura flutuante da TV na tela principal conforme você pediu.',
+    action: 'open_tv_showcase',
+    category: 'TV Flutuante',
+  },
+  {
+    id: 'core_tv_showcase_hide',
+    patterns: [/\b(tira|tirar|tire|fecha|fechar|feche|oculta|ocultar|esconde|esconder)\b.*\b(flutuante da tv|tv flutuante|miniatura da tv)\b/i],
+    keywords: ['tirar', 'fechar', 'ocultar', 'flutuante', 'tv'],
+    answer:
+      'Ocultei o flutuante da TV da tela principal. Ele continua disponível dentro da aba TV ao Vivo.',
+    action: 'close_tv_showcase',
+    category: 'TV Flutuante',
+  },
+  {
+    id: 'core_response_tab',
+    patterns: [/\b(abrir|abre|abra|mostra|mostre|mostrar|ver)\b.*\b(aba de resposta|painel de resposta|ultima resposta)\b/i],
+    keywords: ['aba', 'resposta', 'historico'],
+    answer:
+      'Abri a aba de resposta para você acompanhar o texto e histórico completo.',
+    action: 'open_response',
+    category: 'Aba de Resposta',
   },
   {
     id: 'core_gps',
@@ -376,7 +428,7 @@ const CURATED_CORE_QA: CuratedQa[] = [
     patterns: [/\b(o que voce faz|quais funcoes|como usar|ajuda|comandos|ferramentas)\b/i],
     keywords: ['funcoes', 'faz', 'ajuda', 'comandos', 'ferramentas'],
     answer:
-      'Posso criar sites e sistemas completos com link editável (PDV, ponto, folha, estoque, agenda), buscar fotos de qualquer cidade, abrir GPS ao vivo, editar fotos e vídeos no estúdio, guardar memória no banco e responder instantaneamente pelo nosso banco inteligente de 105 mil perguntas e respostas.',
+      'Posso responder em milissegundos por voz ou texto, pesquisar notícias e eleições na web, tocar Rádio, Música, TV e Pontos Turísticos 3D na aba de mídia, criar sites e sistemas completos (PDV, ponto, folha, estoque), buscar fotos de cidades, abrir GPS e editar fotos/vídeos.',
     category: 'Guia Rápido',
   },
 ];
@@ -1058,13 +1110,13 @@ export async function queryJhonBackupKb(params: {
       norm,
     );
   const explicitLinksPanelOrder =
-    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(links|link|painel|aba|terminal|pesquisa)\b/i.test(
+    /\b(abre|abrir|abra|mostra|mostrar|mostre)\b.*\b(aba\s+(?:de\s+)?links|painel\s+(?:de\s+)?links|os\s+links|terminal|aba\s+codigo)\b/i.test(
       norm,
     ) &&
     !/\b(nao abre|nao abra|nao abrir|sem abrir)\b/i.test(norm);
   const isLiveWebFactQuery =
     !wantsBuildPreviewCheck &&
-    /\b(pesquis|busca|buscar|procure|clima|tempo|previsao|temperatura|dolar|euro|bitcoin|btc|ethereum|cripto|cotacao|cambio|feriado|feriados|cep|ddd|quem e|quem foi|o que e|historia de|capital de|biografia|significado)\b/i.test(
+    /\b(pesquis|busca|buscar|procure|clima|tempo|previsao|temperatura|dolar|euro|bitcoin|btc|ethereum|cripto|cotacao|cambio|feriado|feriados|cep|ddd|quem e|quem foi|o que e|historia de|capital de|biografia|significado|eleic)\b/i.test(
       norm,
     );
 

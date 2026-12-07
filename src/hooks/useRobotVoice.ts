@@ -63,12 +63,12 @@ interface UseRobotVoiceOptions {
   ) => Promise<void>;
 }
 
-const MIN_SPEECH_START_RMS = 0.011;
-const MIN_SPEECH_CONTINUE_RMS = 0.005;
-const BOOST_SPEECH_START_RMS = 0.0085;
-const BOOST_SPEECH_CONTINUE_RMS = 0.0036;
+const MIN_SPEECH_START_RMS = 0.015;
+const MIN_SPEECH_CONTINUE_RMS = 0.006;
+const BOOST_SPEECH_START_RMS = 0.012;
+const BOOST_SPEECH_CONTINUE_RMS = 0.0045;
 const SILENCE_HANGOVER_MS = 280;
-const MIN_UTTERANCE_MS = 190;
+const MIN_UTTERANCE_MS = 260;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -427,7 +427,7 @@ export function useRobotVoice({
       speechRecFinalRef.current = '';
       speechRecInterimRef.current = '';
       startSilentSpeechRecognition();
-    }, 60);
+    }, 160);
   }, [
     setInputTracksEnabled,
     startSilentSpeechRecognition,
@@ -665,7 +665,7 @@ export function useRobotVoice({
             }
 
             const blob = new Blob(recordedChunks, { type: actualMime });
-            if (blob.size < 800) {
+            if (blob.size < 1200) {
               if (usedBoosted) {
                 preferRawStreamRef.current = true;
               }
@@ -746,11 +746,11 @@ export function useRobotVoice({
             const boosted = highSensitivityRef.current;
             const startThreshold = Math.max(
               boosted ? BOOST_SPEECH_START_RMS : MIN_SPEECH_START_RMS,
-              noiseFloor * (boosted ? 1.85 : 2.8),
+              noiseFloor * (boosted ? 2.4 : 3.0),
             );
             if (rms > startThreshold) {
               speechFrames++;
-              if (speechFrames >= 2) {
+              if (speechFrames >= 4) {
                 speechFrames = 0;
                 lastMicActivityRef.current = now;
                 beginUtterance();
