@@ -898,8 +898,9 @@ export default function App() {
           setArtifacts((prev) => [savedArtifact!, ...prev]);
 
           if (savedArtifact.htmlContent && publishSiteRef.current) {
-            try {
-              const autoSite = await publishSiteRef.current({
+            setActiveSiteId(null);
+            void publishSiteRef
+              .current({
                 title: savedArtifact.title,
                 category: 'Criado por Jhon',
                 htmlContent: savedArtifact.htmlContent,
@@ -914,11 +915,9 @@ export default function App() {
                   footerText: `${savedArtifact.title} • Configurável na Dashboard Jhon`,
                   modules: ['Personalizado IA', 'Link Editável', 'Dashboard Ativa'],
                 },
-              });
-              setActiveSiteId(autoSite.id);
-            } catch {
-              setActiveSiteId(null);
-            }
+              })
+              .then((autoSite) => setActiveSiteId(autoSite.id))
+              .catch(() => {});
             setPreviewSubMode('site');
             setActiveTab('preview');
           } else {
@@ -1164,9 +1163,9 @@ export default function App() {
       }
 
       try {
-        const historyPayload = messagesRef.current.slice(-6).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-4).map((m) => ({
           role: m.role,
-          text: m.text,
+          text: m.text.slice(0, 400),
         }));
 
         let appliedPreview = false;
@@ -1283,9 +1282,9 @@ export default function App() {
         setTurnPhase('processing');
         setIsThinking(true);
 
-        const historyPayload = messagesRef.current.slice(-6).map((m) => ({
+        const historyPayload = messagesRef.current.slice(-4).map((m) => ({
           role: m.role,
-          text: m.text,
+          text: m.text.slice(0, 400),
         }));
 
         let userTurnSaved = false;
@@ -1934,172 +1933,360 @@ export default function App() {
             onBeforeSearch={consumeSearchQuota}
           />
 
-          {/* Top-Left Password-Gated PWA App Installer with Slow-Blinking Notification */}
-          <PWAInstallButton
-            pwaInstall={pwaInstall}
-            isRegistered={isRegisteredUser}
-            variant="floating-top-left"
-            onRequestRegister={() => {
-              setAuthLimitNotice(null);
-              setAuthModalOpen(true);
-            }}
-          />
+          {/* Unified Top Axis Grid: Row 1 (Install, Radio, Email, Admin) + Row 2 (Transparent TV Screen & Voice Status/Mic) */}
+          <div className="fixed top-3 inset-x-3 sm:inset-x-4 z-20 flex flex-col gap-2.5 pointer-events-none">
+            {/* Row 1 Axis: Top Horizontal Navigation & Admin Bar (no overlapping) */}
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto min-w-0">
+                <PWAInstallButton
+                  pwaInstall={pwaInstall}
+                  isRegistered={isRegisteredUser}
+                  variant="inline-pill"
+                  onRequestRegister={() => {
+                    setAuthLimitNotice(null);
+                    setAuthModalOpen(true);
+                  }}
+                />
 
-          {/* Top-Left Quick Menu, Enlarged Live Rotating Mini-TV Showcase & New-User Notification */}
-          {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
-            <div className="fixed top-[60px] left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
-              <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 pointer-events-auto max-w-[calc(100vw-200px)] sm:max-w-[540px]">
-                <button
-                  type="button"
-                  onClick={() => handleOpenMediaMode('radio')}
-                  aria-label="Abrir Rádio e Música"
-                  className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-[#070d1c]/90 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
-                >
-                  <Radio className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                  <span>Rádio</span>
-                </button>
-
-                {!isRegisteredUser ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setAuthLimitNotice(null);
-                      setAuthModalOpen(true);
-                    }}
-                    aria-label="Fazer login com e-mail para liberar 100% da plataforma"
-                    className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/55 text-xs font-semibold text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.28)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
-                  >
-                    <LogIn className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
-                    <span>Entrar E-mail</span>
-                    <span className="px-1.5 py-0.5 rounded bg-sky-400/25 text-[10px] font-bold text-sky-100">
-                      100%
-                    </span>
-                  </button>
-                ) : (
-                  <div className="relative">
+                {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => setAccountMenuOpen((o) => !o)}
-                      aria-expanded={accountMenuOpen}
-                      aria-label="Menu da conta conectada"
-                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+                      onClick={() => handleOpenMediaMode('radio')}
+                      aria-label="Abrir Rádio e Música"
+                      className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-[#070d1c]/90 hover:bg-emerald-500/25 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_18px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
                     >
-                      <UserCheck className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
-                      <span className="max-w-[95px] truncate">
-                        {(userProfile?.displayName || user?.displayName || 'Conta').split(' ')[0]}
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded bg-emerald-400/25 text-[10px] font-bold text-emerald-100">
-                        100%
-                      </span>
-                      <ChevronDown className="w-3 h-3 opacity-80" aria-hidden="true" />
+                      <Radio className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                      <span>Rádio</span>
                     </button>
 
-                    {accountMenuOpen && (
-                      <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-sky-400/35 bg-[#070d1c]/96 p-3 shadow-2xl backdrop-blur-md space-y-2.5 z-30">
-                        <div className="text-[11px] space-y-0.5 border-b border-white/10 pb-2">
-                          <p className="font-semibold text-white truncate">
-                            {userProfile?.displayName || user?.displayName}
-                          </p>
-                          <p className="font-mono text-[10px] text-slate-400 truncate">
-                            {user?.email}
-                          </p>
-                          <p className="text-[10px] text-emerald-300 font-medium pt-0.5">
-                            {isPackageUnlocked
-                              ? 'Acesso 100% Ilimitado Liberado'
-                              : `Uso 100% ativo: ${searchesUsed}/${maxFreeSearches} tarefas`}
-                          </p>
-                        </div>
+                    {!isRegisteredUser ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthLimitNotice(null);
+                          setAuthModalOpen(true);
+                        }}
+                        aria-label="Fazer login com e-mail para liberar 100% da plataforma"
+                        className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-sky-500/20 hover:bg-sky-500/32 border border-sky-400/55 text-xs font-semibold text-sky-100 shadow-[0_0_18px_rgba(56,189,248,0.28)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <LogIn className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                        <span>Entrar E-mail</span>
+                        <span className="px-1.5 py-0.5 rounded bg-sky-400/25 text-[10px] font-bold text-sky-100">
+                          100%
+                        </span>
+                      </button>
+                    ) : (
+                      <div className="relative">
                         <button
                           type="button"
-                          onClick={() => {
-                            setAccountMenuOpen(false);
-                            setWorkspaceOpen(true);
-                          }}
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-xs text-sky-100 font-medium text-left transition-colors"
+                          onClick={() => setAccountMenuOpen((o) => !o)}
+                          aria-expanded={accountMenuOpen}
+                          aria-label="Menu da conta conectada"
+                          className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl bg-emerald-500/18 hover:bg-emerald-500/28 border border-emerald-400/45 text-xs font-semibold text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.22)] backdrop-blur-md transition-colors whitespace-nowrap shrink-0"
                         >
-                          Abrir Painel e Sites
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
+                          <span className="max-w-[95px] truncate">
+                            {(userProfile?.displayName || user?.displayName || 'Conta').split(' ')[0]}
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-400/25 text-[10px] font-bold text-emerald-100">
+                            100%
+                          </span>
+                          <ChevronDown className="w-3 h-3 opacity-80" aria-hidden="true" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setAccountMenuOpen(false);
-                            void handleSignOut();
-                          }}
-                          className="w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs text-rose-200 font-medium transition-colors"
-                        >
-                          <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Sair da conta</span>
-                        </button>
+
+                        {accountMenuOpen && (
+                          <div className="absolute left-0 mt-1.5 w-60 rounded-xl border border-sky-400/35 bg-[#070d1c]/96 p-3 shadow-2xl backdrop-blur-md space-y-2.5 z-30">
+                            <div className="text-[11px] space-y-0.5 border-b border-white/10 pb-2">
+                              <p className="font-semibold text-white truncate">
+                                {userProfile?.displayName || user?.displayName}
+                              </p>
+                              <p className="font-mono text-[10px] text-slate-400 truncate">
+                                {user?.email}
+                              </p>
+                              <p className="text-[10px] text-emerald-300 font-medium pt-0.5">
+                                {isPackageUnlocked
+                                  ? 'Acesso 100% Ilimitado Liberado'
+                                  : `Uso 100% ativo: ${searchesUsed}/${maxFreeSearches} tarefas`}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAccountMenuOpen(false);
+                                setWorkspaceOpen(true);
+                              }}
+                              className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/18 hover:bg-sky-500/28 border border-sky-400/35 text-xs text-sky-100 font-medium text-left transition-colors"
+                            >
+                              Abrir Painel e Sites
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setAccountMenuOpen(false);
+                                void handleSignOut();
+                              }}
+                              className="w-full inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/35 text-xs text-rose-200 font-medium transition-colors"
+                            >
+                              <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Sair da conta</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
-                  </div>
+                  </>
                 )}
               </div>
 
-              {/* Enlarged Live TV, Films, Jornal, Videos & Music Mini Showcase (rotates every 10s randomly) */}
-              <div className="pointer-events-auto">
-                <FloatingTvShowcaseWidget
-                  hidden={Boolean(mediaPlayerOpen || workspaceOpen || modalBlockingMainMic)}
-                  onSelectChannel={(mode, query) => {
-                    handleOpenMediaMode(mode, query);
-                  }}
-                />
+              {/* Right Axis Row 1: Administrator Button (Raimundo Netto) */}
+              <button
+                type="button"
+                onClick={() => setAdminModalOpen(true)}
+                aria-label={`Administrador ${platformConfig.adminOwnerName}`}
+                className="pointer-events-auto shrink-0 inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 min-h-[34px] rounded-xl bg-[#070d1c]/88 hover:bg-sky-500/20 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors whitespace-nowrap"
+              >
+                <Shield className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
+                <span className="max-w-[96px] sm:max-w-none truncate">
+                  {platformConfig.adminOwnerName}
+                </span>
+              </button>
+            </div>
+
+            {/* Row 2 Axis: Left = Transparent Screen-Only Live TV + New-User Notice | Right = Voice Status + Side Mic */}
+            <div className="flex items-start justify-between gap-2 sm:gap-4">
+              <div className="flex flex-col items-start gap-2 min-w-0 pointer-events-none">
+                {!mediaPlayerOpen && !workspaceOpen && !modalBlockingMainMic && (
+                  <>
+                    <div className="pointer-events-auto">
+                      <FloatingTvShowcaseWidget
+                        hidden={Boolean(mediaPlayerOpen || workspaceOpen || modalBlockingMainMic)}
+                        onSelectChannel={(mode, query) => {
+                          handleOpenMediaMode(mode, query);
+                        }}
+                      />
+                    </div>
+
+                    {authChecked &&
+                      !isRegisteredUser &&
+                      !hasRegisteredOnDevice &&
+                      !guestNoticeDismissed && (
+                        <div
+                          role="region"
+                          aria-label="Aviso para novos usuários"
+                          className="pointer-events-auto w-[184px] sm:w-[272px] rounded-xl border border-amber-400/40 bg-[#070d1c]/75 px-2.5 py-2 shadow-[0_10px_28px_rgba(2,6,23,0.62)] backdrop-blur-md space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200">
+                              <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
+                              <span>Novo usuário • 80% ({guestUsagePercent}%)</span>
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => setGuestNoticeDismissed(true)}
+                              aria-label="Fechar aviso"
+                              className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          </div>
+                          <p className="text-[10px] leading-snug text-slate-200">
+                            Sem login seu uso fica limitado a <strong>80%</strong> ({searchesUsed}/{guestMaxSearches}). Faça login com e-mail e cadastre-se para liberar <strong>100%</strong>!
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAuthLimitNotice(null);
+                              setAuthModalOpen(true);
+                            }}
+                            className="w-full py-1 px-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[10px] transition-colors"
+                          >
+                            Cadastrar E-mail (Liberar 100%)
+                          </button>
+                        </div>
+                      )}
+                  </>
+                )}
               </div>
 
-              {/* New-User Notification ONLY (hidden permanently once registered on this account/device) */}
-              {authChecked &&
-                !isRegisteredUser &&
-                !hasRegisteredOnDevice &&
-                !guestNoticeDismissed && (
-                  <div
-                    role="region"
-                    aria-label="Aviso para novos usuários"
-                    className="pointer-events-auto w-[186px] sm:w-[258px] rounded-xl border border-amber-400/45 bg-[#070d1c]/94 px-2.5 py-2 shadow-[0_10px_28px_rgba(2,6,23,0.72)] backdrop-blur-md space-y-1.5"
-                  >
-                    <div className="flex items-center justify-between gap-1.5">
-                      <span className="inline-flex items-center gap-1 text-[10px] font-bold text-amber-200">
-                        <Sparkles className="w-3 h-3 text-amber-300 shrink-0" />
-                        <span>Novo usuário • 80% ({guestUsagePercent}%)</span>
-                      </span>
+              {/* Right Axis Row 2: Voice & Conflict-Free Auto-Standby Controls */}
+              <div className="flex flex-col items-end gap-2 shrink-0 pointer-events-auto">
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className={`px-2.5 sm:px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[162px] sm:max-w-[250px] ${
+                    !micEnabled
+                      ? 'bg-[#070d1c]/90 border-white/15 text-slate-300'
+                      : micPaused || isTurnBusy
+                        ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.22)]'
+                        : micStandby
+                          ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.2)]'
+                          : highSensitivity
+                            ? isHearingSpeech
+                              ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
+                              : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
+                            : 'bg-[#070d1c]/90 border-sky-400/40 text-sky-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        !micEnabled
+                          ? 'bg-slate-400'
+                          : micPaused || isTurnBusy
+                            ? 'bg-amber-400'
+                            : micStandby
+                              ? 'bg-amber-400'
+                              : isHearingSpeech
+                                ? 'bg-emerald-300'
+                                : micReady
+                                  ? 'bg-emerald-400'
+                                  : 'bg-amber-400'
+                      }`}
+                    />
+                    <span>
+                      {!micEnabled
+                        ? 'Microfone desativado'
+                        : adminModalOpen
+                          ? 'Mic principal em pausa'
+                          : turnPhase === 'speaking' || isSpeaking
+                            ? 'Mic desligado (Jhon falando)'
+                            : introVideoActive
+                              ? 'Mic pausado (Vídeo ativo)'
+                              : micPaused || isTurnBusy
+                                ? 'Mic pausado (Processando)'
+                                : micStandby
+                                  ? 'Em repouso (sem conflito)'
+                                  : isHearingSpeech
+                                    ? 'Ouvindo pergunta...'
+                                    : highSensitivity
+                                      ? 'Só fala ativado'
+                                      : 'Modo padrão'}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
+                    {!micEnabled
+                      ? 'Liberado p/ outros apps • Toque em Ativar'
+                      : adminModalOpen
+                        ? 'Painel Administrador usando microfone de config'
+                        : turnPhase === 'speaking' || isSpeaking
+                          ? 'Reativa após Jhon concluir a fala'
+                          : introVideoActive
+                            ? 'Libera ao concluir ou minimizar vídeo'
+                            : micPaused || isTurnBusy
+                              ? 'Processando resposta e tarefa...'
+                              : isHearingSpeech
+                                ? 'Fale sua pergunta até terminar'
+                                : sideMicNotice
+                                  ? sideMicNotice
+                                  : micStandby
+                                    ? 'Mic liberado p/ outros apps • Toque p/ ativar'
+                                    : micReady
+                                      ? 'Microfone pronto para nova pergunta'
+                                      : 'Toque para permitir áudio'}
+                  </p>
+                  <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
+                    {isHearingSpeech ? (
                       <button
                         type="button"
-                        onClick={() => setGuestNoticeDismissed(true)}
-                        aria-label="Fechar aviso"
-                        className="p-0.5 rounded text-slate-400 hover:text-white hover:bg-white/10"
+                        onClick={finishSpeakingNow}
+                        className="px-2 py-0.5 rounded-md border border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/40 text-[10px] font-medium transition-colors"
                       >
-                        <X className="w-3 h-3" />
+                        Responder agora
                       </button>
-                    </div>
-                    <p className="text-[10px] leading-snug text-slate-200">
-                      Sem login seu uso fica limitado a <strong>80%</strong> ({searchesUsed}/{guestMaxSearches}). Faça login com e-mail e cadastre-se para liberar <strong>100%</strong>!
-                    </p>
+                    ) : null}
                     <button
                       type="button"
                       onClick={() => {
-                        setAuthLimitNotice(null);
-                        setAuthModalOpen(true);
+                        if (!micEnabled || micStandby) {
+                          wakeMic();
+                          showSideNotice('Microfone ativado manualmente');
+                        } else {
+                          toggleMic();
+                          showSideNotice('Microfone desligado manualmente');
+                        }
                       }}
-                      className="w-full py-1 px-2 rounded-lg bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-[10px] transition-colors"
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
+                        !micEnabled || micStandby
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35'
+                          : 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/30'
+                      }`}
                     >
-                      Cadastrar E-mail (Liberar 100%)
+                      {!micEnabled ? 'Ativar' : micStandby ? 'Reativar' : 'Desativar'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleAutoStandby();
+                        showSideNotice(
+                          autoStandbyEnabled
+                            ? 'Modo contínuo manual (sem auto-repouso)'
+                            : 'Auto-repouso ativo: libera mic após 25s',
+                        );
+                      }}
+                      title="Alternar liberação automática do microfone após 25s sem fala"
+                      className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
+                        autoStandbyEnabled
+                          ? 'bg-sky-500/20 border-sky-400/45 text-sky-200 hover:bg-sky-500/30'
+                          : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {autoStandbyEnabled ? 'Auto 25s' : 'Manual'}
                     </button>
                   </div>
-                )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleSideMicClick}
+                  aria-pressed={micEnabled && !micStandby && !micPaused && highSensitivity}
+                  aria-label={
+                    !micEnabled
+                      ? 'Ativar microfone manualmente'
+                      : micPaused || isTurnBusy
+                        ? 'Microfone pausado durante resposta'
+                        : micStandby
+                          ? 'Microfone em repouso sem conflito — toque para reativar'
+                          : highSensitivity
+                            ? 'Microfone só fala ativado com alta sensibilidade'
+                            : 'Ativar microfone só fala com alta sensibilidade'
+                  }
+                  title="Só fala ativado — pausa durante processamento/fala e reativa automaticamente após responder"
+                  className={`relative w-12 h-12 sm:w-14 sm:h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
+                    !micEnabled
+                      ? 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
+                      : micPaused || isTurnBusy || micStandby
+                        ? 'bg-[#070d1c]/90 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_20px_rgba(251,191,36,0.28)]'
+                        : highSensitivity
+                          ? isHearingSpeech
+                            ? 'bg-emerald-400/30 border-emerald-300 text-white scale-110 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
+                            : 'bg-[#070d1c]/92 border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_24px_rgba(16,185,129,0.35)]'
+                          : 'bg-[#070d1c]/88 border-sky-400/45 text-sky-300 hover:text-white hover:border-emerald-400/45'
+                  }`}
+                >
+                  {micEnabled && !micPaused && !isTurnBusy ? (
+                    <Mic className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                  ) : (
+                    <MicOff className="w-5 h-5 sm:w-6 sm:h-6" aria-hidden="true" />
+                  )}
+                  <AudioLines
+                    className={`w-3.5 h-3.5 absolute -bottom-0.5 -right-0.5 rounded-full p-0.5 ${
+                      !micEnabled
+                        ? 'bg-slate-700 text-slate-300'
+                        : micPaused || isTurnBusy || micStandby
+                          ? 'bg-amber-400 text-slate-950'
+                          : highSensitivity
+                            ? 'bg-emerald-500 text-slate-950'
+                            : 'bg-slate-700 text-slate-200'
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+              </div>
             </div>
-          )}
+          </div>
 
-          {/* Main Screen Administrator Button (Raimundo Netto) */}
-          <button
-            type="button"
-            onClick={() => setAdminModalOpen(true)}
-            aria-label={`Administrador ${platformConfig.adminOwnerName}`}
-            className="absolute top-4 right-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#070d1c]/88 hover:bg-sky-500/20 border border-sky-400/40 text-xs font-medium text-sky-100 shadow-[0_0_20px_rgba(56,189,248,0.22)] backdrop-blur-md transition-colors"
-          >
-            <Shield className="w-4 h-4 text-sky-300" aria-hidden="true" />
-            <span>{platformConfig.adminOwnerName}</span>
-          </button>
-
-          {/* Calm Sequential Turn & Timing Summary (updates only when question finishes or response is processed) */}
+          {/* Calm Sequential Turn & Timing Summary anchored safely at open bottom-center */}
           {isHearingSpeech ||
           isThinking ||
           isSpeaking ||
@@ -2108,7 +2295,7 @@ export default function App() {
             <div
               role="status"
               aria-live="polite"
-              className="absolute top-[106px] lg:top-[62px] left-1/2 -translate-x-1/2 z-20 w-[90%] max-w-md px-3.5 py-2 rounded-2xl bg-[#070d1c]/90 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none"
+              className="fixed bottom-3 left-1/2 -translate-x-1/2 z-20 w-[calc(100vw-210px)] max-w-sm px-3.5 py-2 rounded-2xl bg-[#070d1c]/88 border border-sky-400/40 backdrop-blur-md shadow-[0_0_24px_rgba(56,189,248,0.22)] text-left pointer-events-none hidden sm:block"
             >
               <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
                 {isHearingSpeech ? (
@@ -2153,181 +2340,6 @@ export default function App() {
               </div>
             </div>
           ) : null}
-
-          {/* Side Voice & Conflict-Free Auto-Standby Controls Beside Robot */}
-          <div className="absolute right-3 sm:right-5 top-14 sm:top-16 z-20 flex flex-col items-end gap-2">
-            <div
-              role="status"
-              aria-live="polite"
-              className={`px-3 py-2 rounded-xl border text-right backdrop-blur-md shadow-lg transition-all max-w-[170px] sm:max-w-[250px] ${
-                !micEnabled
-                  ? 'bg-[#070d1c]/90 border-white/15 text-slate-300'
-                  : micPaused || isTurnBusy
-                    ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_18px_rgba(251,191,36,0.22)]'
-                    : micStandby
-                      ? 'bg-amber-500/15 border-amber-400/50 text-amber-100 shadow-[0_0_16px_rgba(251,191,36,0.2)]'
-                      : highSensitivity
-                        ? isHearingSpeech
-                          ? 'bg-emerald-500/25 border-emerald-300/70 text-emerald-100 shadow-[0_0_20px_rgba(16,185,129,0.45)]'
-                          : 'bg-[#070d1c]/90 border-emerald-400/45 text-emerald-200 shadow-[0_0_16px_rgba(16,185,129,0.22)]'
-                        : 'bg-[#070d1c]/90 border-sky-400/40 text-sky-100'
-              }`}
-            >
-              <div className="flex items-center justify-end gap-1.5 text-[11px] font-semibold">
-                <span
-                  className={`w-2 h-2 rounded-full ${
-                    !micEnabled
-                      ? 'bg-slate-400'
-                      : micPaused || isTurnBusy
-                        ? 'bg-amber-400'
-                        : micStandby
-                          ? 'bg-amber-400'
-                          : isHearingSpeech
-                            ? 'bg-emerald-300'
-                            : micReady
-                              ? 'bg-emerald-400'
-                              : 'bg-amber-400'
-                  }`}
-                />
-                <span>
-                  {!micEnabled
-                    ? 'Microfone desativado'
-                    : adminModalOpen
-                      ? 'Mic principal em pausa'
-                      : turnPhase === 'speaking' || isSpeaking
-                        ? 'Mic desligado (Jhon falando)'
-                        : introVideoActive
-                          ? 'Mic pausado (Vídeo ativo)'
-                          : micPaused || isTurnBusy
-                            ? 'Mic pausado (Processando)'
-                            : micStandby
-                              ? 'Em repouso (sem conflito)'
-                              : isHearingSpeech
-                                ? 'Ouvindo pergunta...'
-                                : highSensitivity
-                                  ? 'Só fala ativado'
-                                  : 'Modo padrão'}
-                </span>
-              </div>
-              <p className="text-[10px] text-slate-300 mt-0.5 leading-snug">
-                {!micEnabled
-                  ? 'Liberado p/ outros apps • Toque em Ativar'
-                  : adminModalOpen
-                    ? 'Painel Administrador usando microfone de config'
-                    : turnPhase === 'speaking' || isSpeaking
-                      ? 'Reativa após Jhon concluir a fala'
-                      : introVideoActive
-                        ? 'Libera ao concluir ou minimizar vídeo'
-                        : micPaused || isTurnBusy
-                          ? 'Processando resposta e tarefa...'
-                          : isHearingSpeech
-                            ? 'Fale sua pergunta até terminar'
-                            : sideMicNotice
-                              ? sideMicNotice
-                              : micStandby
-                                ? 'Mic liberado p/ outros apps • Toque p/ ativar'
-                                : micReady
-                                  ? 'Microfone pronto para nova pergunta'
-                                  : 'Toque para permitir áudio'}
-              </p>
-              <div className="mt-1.5 flex items-center justify-end gap-1.5 flex-wrap">
-                {isHearingSpeech ? (
-                  <button
-                    type="button"
-                    onClick={finishSpeakingNow}
-                    className="px-2 py-0.5 rounded-md border border-sky-400/60 bg-sky-500/25 text-sky-100 hover:bg-sky-500/40 text-[10px] font-medium transition-colors"
-                  >
-                    Responder agora
-                  </button>
-                ) : null}
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (!micEnabled || micStandby) {
-                      wakeMic();
-                      showSideNotice('Microfone ativado manualmente');
-                    } else {
-                      toggleMic();
-                      showSideNotice('Microfone desligado manualmente');
-                    }
-                  }}
-                  className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
-                    !micEnabled || micStandby
-                      ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-200 hover:bg-emerald-500/35'
-                      : 'bg-rose-500/15 border-rose-400/40 text-rose-200 hover:bg-rose-500/30'
-                  }`}
-                >
-                  {!micEnabled ? 'Ativar' : micStandby ? 'Reativar' : 'Desativar'}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    toggleAutoStandby();
-                    showSideNotice(
-                      autoStandbyEnabled
-                        ? 'Modo contínuo manual (sem auto-repouso)'
-                        : 'Auto-repouso ativo: libera mic após 25s',
-                    );
-                  }}
-                  title="Alternar liberação automática do microfone após 25s sem fala"
-                  className={`px-2 py-0.5 rounded-md border text-[10px] font-medium transition-colors ${
-                    autoStandbyEnabled
-                      ? 'bg-sky-500/20 border-sky-400/45 text-sky-200 hover:bg-sky-500/30'
-                      : 'bg-white/5 border-white/15 text-slate-300 hover:bg-white/10'
-                  }`}
-                >
-                  {autoStandbyEnabled ? 'Auto 25s' : 'Manual'}
-                </button>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={handleSideMicClick}
-              aria-pressed={micEnabled && !micStandby && !micPaused && highSensitivity}
-              aria-label={
-                !micEnabled
-                  ? 'Ativar microfone manualmente'
-                  : micPaused || isTurnBusy
-                    ? 'Microfone pausado durante resposta'
-                    : micStandby
-                      ? 'Microfone em repouso sem conflito — toque para reativar'
-                      : highSensitivity
-                        ? 'Microfone só fala ativado com alta sensibilidade'
-                        : 'Ativar microfone só fala com alta sensibilidade'
-              }
-              title="Só fala ativado — pausa durante processamento/fala e reativa automaticamente após responder"
-              className={`relative w-14 h-14 rounded-full flex items-center justify-center border transition-all duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-400 ${
-                !micEnabled
-                  ? 'bg-[#070d1c]/88 border-white/20 text-slate-400 hover:text-white hover:border-emerald-400/45'
-                  : micPaused || isTurnBusy || micStandby
-                    ? 'bg-[#070d1c]/90 border-amber-400/60 text-amber-300 hover:border-amber-300 hover:text-white shadow-[0_0_20px_rgba(251,191,36,0.28)]'
-                    : highSensitivity
-                      ? isHearingSpeech
-                        ? 'bg-emerald-400/30 border-emerald-300 text-white scale-110 shadow-[0_0_32px_rgba(16,185,129,0.7)]'
-                        : 'bg-[#070d1c]/92 border-emerald-400/65 text-emerald-300 hover:border-emerald-300 hover:text-white shadow-[0_0_24px_rgba(16,185,129,0.35)]'
-                      : 'bg-[#070d1c]/88 border-sky-400/45 text-sky-300 hover:text-white hover:border-emerald-400/45'
-              }`}
-            >
-              {micEnabled && !micPaused && !isTurnBusy ? (
-                <Mic className="w-6 h-6" aria-hidden="true" />
-              ) : (
-                <MicOff className="w-6 h-6" aria-hidden="true" />
-              )}
-              <AudioLines
-                className={`w-3.5 h-3.5 absolute -bottom-0.5 -right-0.5 rounded-full p-0.5 ${
-                  !micEnabled
-                    ? 'bg-slate-700 text-slate-300'
-                    : micPaused || isTurnBusy || micStandby
-                      ? 'bg-amber-400 text-slate-950'
-                      : highSensitivity
-                        ? 'bg-emerald-500 text-slate-950'
-                        : 'bg-slate-700 text-slate-200'
-                }`}
-                aria-hidden="true"
-              />
-            </button>
-          </div>
 
           {/* Hidden Photo/Video File Input */}
           <input

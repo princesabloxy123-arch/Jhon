@@ -386,11 +386,11 @@ export function FloatingTvShowcaseWidget({
 
   if (minimized) {
     return (
-      <div className="inline-flex items-center gap-1.5 rounded-xl bg-[#070d1c]/92 border border-sky-400/45 px-2.5 py-1.5 shadow-[0_0_20px_rgba(56,189,248,0.28)] backdrop-blur-md">
+      <div className="inline-flex items-center gap-1.5 rounded-full bg-black/35 border border-white/20 px-2.5 py-1 backdrop-blur-sm">
         <button
           type="button"
           onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-sky-100 hover:text-white"
+          className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-white/95 hover:text-sky-200"
         >
           <span className="w-2 h-2 rounded-full bg-rose-400 animate-pulse" />
           <Tv className="w-3.5 h-3.5 text-sky-300" />
@@ -399,9 +399,9 @@ export function FloatingTvShowcaseWidget({
         <button
           type="button"
           onClick={() => setMinimized(false)}
-          aria-label="Expandir miniatura da TV ao Vivo"
-          title="Expandir miniatura da TV"
-          className="p-1 rounded-md text-slate-300 hover:text-white hover:bg-white/10"
+          aria-label="Expandir tela transparente da TV ao Vivo"
+          title="Expandir tela da TV"
+          className="p-0.5 rounded-full text-slate-200 hover:text-white hover:bg-white/15"
         >
           <Maximize2 className="w-3 h-3" />
         </button>
@@ -410,125 +410,114 @@ export function FloatingTvShowcaseWidget({
   }
 
   return (
-    <div className="w-[186px] sm:w-[258px] rounded-2xl border border-sky-400/45 bg-[#070d1c]/92 backdrop-blur-md shadow-[0_12px_36px_rgba(2,6,23,0.75)] overflow-hidden transition-all">
-      {/* Mini Screen 16:9 Live Preview */}
+    <div
+      role="button"
+      tabIndex={0}
+      onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectChannel(currentItem.menuMode, currentItem.searchQuery);
+        }
+      }}
+      aria-label={`Assistir ${currentItem.title} na TV ao Vivo`}
+      className="group relative aspect-video w-[184px] sm:w-[272px] rounded-2xl bg-transparent overflow-hidden cursor-pointer select-none shadow-[0_8px_30px_rgba(0,0,0,0.45)] ring-1 ring-white/18 hover:ring-sky-300/60 transition-all"
+    >
+      {/* Translucent Fallback Screen Backdrop (no opaque container box) */}
       <div
-        role="button"
-        tabIndex={0}
-        onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onSelectChannel(currentItem.menuMode, currentItem.searchQuery);
-          }
-        }}
-        aria-label={`Assistir ${currentItem.title} na TV ao Vivo`}
-        className="group relative aspect-video w-full bg-slate-950 overflow-hidden cursor-pointer"
+        className={`absolute inset-0 bg-gradient-to-br ${currentItem.accentClass} flex flex-col items-center justify-center p-2 text-center transition-opacity duration-300 ${
+          videoReady ? 'opacity-0' : 'opacity-75'
+        }`}
       >
-        {/* Animated Studio Fallback Backdrop */}
-        <div
-          className={`absolute inset-0 bg-gradient-to-br ${currentItem.accentClass} flex flex-col items-center justify-center p-3 text-center transition-opacity duration-300 ${
-            videoReady ? 'opacity-0' : 'opacity-100'
-          }`}
-        >
-          {currentItem.artworkUrl ? (
-            <img
-              src={currentItem.artworkUrl}
-              alt={currentItem.title}
-              className="absolute inset-0 w-full h-full object-cover opacity-75 group-hover:scale-105 transition-transform duration-700"
-            />
-          ) : (
-            <div className="flex flex-col items-center gap-1.5 opacity-85">
-              <div className="w-10 h-10 rounded-full bg-white/10 border border-white/20 flex items-center justify-center text-sky-200 shadow-inner">
-                <KindIcon className="w-5 h-5" />
-              </div>
-              <span className="text-[10px] font-bold tracking-wider uppercase text-sky-100/90 px-2 py-0.5 rounded bg-black/35">
-                {currentItem.categoryLabel}
-              </span>
-            </div>
-          )}
-          <div className="absolute inset-0 bg-gradient-to-t from-[#050914] via-transparent to-black/45" />
-        </div>
-
-        {/* Real Live Muted Video Layer (for HLS open TV & cinema channels) */}
-        <video
-          ref={videoRef}
-          muted
-          playsInline
-          autoPlay
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
-            videoReady ? 'opacity-100' : 'opacity-0'
-          }`}
-        />
-
-        {/* Top Overlays: AO VIVO + Category + Quick Controls */}
-        <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 z-10">
-          <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/90 text-[9px] font-bold tracking-wide text-white shadow">
-            <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-            <span>{currentItem.categoryLabel}</span>
-          </span>
-
-          <div
-            className="flex items-center gap-1"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={pickNextRandom}
-              aria-label="Trocar canal na miniatura"
-              title="Trocar prévia aleatória agora"
-              className="w-6 h-6 rounded-md bg-black/60 hover:bg-sky-500/75 text-white flex items-center justify-center border border-white/15 transition-colors"
-            >
-              <Shuffle className="w-3 h-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setMinimized(true)}
-              aria-label="Minimizar miniatura de TV"
-              title="Minimizar"
-              className="w-6 h-6 rounded-md bg-black/60 hover:bg-white/25 text-white flex items-center justify-center border border-white/15 transition-colors"
-            >
-              <Minimize2 className="w-3 h-3" />
-            </button>
-          </div>
-        </div>
-
-        {/* Center Play Prompt on Hover */}
-        <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-sky-500/90 text-slate-950 font-bold text-[11px] shadow-lg">
-            <Play className="w-3.5 h-3.5 fill-current" />
-            <span>Abrir com Som</span>
-          </span>
-        </div>
-
-        {/* Bottom 10s Progress Indicator */}
-        <div className="absolute bottom-0 inset-x-0 h-[3px] bg-white/15 z-10">
-          <div
-            key={cycleTick}
-            className="h-full bg-sky-400 origin-left animate-[tvShowcaseBar_10s_linear_1]"
+        {currentItem.artworkUrl ? (
+          <img
+            src={currentItem.artworkUrl}
+            alt={currentItem.title}
+            className="absolute inset-0 w-full h-full object-cover opacity-85 group-hover:scale-105 transition-transform duration-700"
           />
+        ) : (
+          <div className="flex flex-col items-center gap-1 opacity-85">
+            <div className="w-9 h-9 rounded-full bg-white/10 backdrop-blur-sm flex items-center justify-center text-sky-100">
+              <KindIcon className="w-4 h-4" />
+            </div>
+            <span className="text-[9px] font-bold tracking-wider uppercase text-white/90 drop-shadow">
+              {currentItem.categoryLabel}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Real Live Muted Video Screen (transparent background behind video) */}
+      <video
+        ref={videoRef}
+        muted
+        playsInline
+        autoPlay
+        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-500 ${
+          videoReady ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Subtle Bottom Vignette ONLY for legible title overlay inside the screen */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1/2 bg-gradient-to-t from-black/75 via-black/25 to-transparent" />
+
+      {/* Floating Transparent Top Overlays: Category + Quick Switch / Minimize */}
+      <div className="absolute top-1.5 left-1.5 right-1.5 flex items-center justify-between gap-1 z-10">
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-rose-600/80 backdrop-blur-sm text-[9px] font-bold tracking-wide text-white shadow">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+          <span className="truncate max-w-[120px] sm:max-w-[175px]">
+            {currentItem.categoryLabel}
+          </span>
+        </span>
+
+        <div
+          className="flex items-center gap-1"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={pickNextRandom}
+            aria-label="Trocar canal na tela da TV"
+            title="Trocar prévia aleatória agora"
+            className="w-6 h-6 rounded-md bg-black/45 hover:bg-sky-500/75 backdrop-blur-sm text-white flex items-center justify-center transition-colors"
+          >
+            <Shuffle className="w-3 h-3" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setMinimized(true)}
+            aria-label="Minimizar tela da TV"
+            title="Minimizar"
+            className="w-6 h-6 rounded-md bg-black/45 hover:bg-white/25 backdrop-blur-sm text-white flex items-center justify-center transition-colors"
+          >
+            <Minimize2 className="w-3 h-3" />
+          </button>
         </div>
       </div>
 
-      {/* Bottom Channel Info & CTA */}
-      <button
-        type="button"
-        onClick={() => onSelectChannel(currentItem.menuMode, currentItem.searchQuery)}
-        className="w-full px-2.5 py-2 text-left hover:bg-sky-500/10 transition-colors flex items-center justify-between gap-2"
-      >
-        <div className="min-w-0 flex-1">
-          <p className="text-[11px] sm:text-xs font-semibold text-white truncate flex items-center gap-1">
-            <KindIcon className="w-3 h-3 text-sky-300 shrink-0" />
-            <span className="truncate">{currentItem.title}</span>
-          </p>
-          <p className="text-[10px] text-slate-400 truncate mt-0.5">
-            {currentItem.subtitle}
-          </p>
-        </div>
-        <span className="shrink-0 px-2 py-1 rounded-lg bg-sky-500/20 border border-sky-400/40 text-[10px] font-semibold text-sky-200 whitespace-nowrap">
-          Assistir
+      {/* Center Play Prompt on Hover */}
+      <div className="absolute inset-0 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity z-10 pointer-events-none">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-sky-500/90 text-slate-950 font-bold text-[11px] shadow-lg">
+          <Play className="w-3 h-3 fill-current" />
+          <span>Assistir</span>
         </span>
-      </button>
+      </div>
+
+      {/* Transparent Floating Channel Title Inside Screen Bottom */}
+      <div className="pointer-events-none absolute bottom-1.5 left-2 right-2 flex items-center justify-between gap-1.5 z-10">
+        <p className="text-[10px] sm:text-[11px] font-semibold text-white truncate drop-shadow flex items-center gap-1">
+          <KindIcon className="w-3 h-3 text-sky-300 shrink-0" />
+          <span className="truncate">{currentItem.title}</span>
+        </p>
+      </div>
+
+      {/* Thin 10s Progress Line */}
+      <div className="absolute bottom-0 inset-x-0 h-[2px] bg-white/15 z-10">
+        <div
+          key={cycleTick}
+          className="h-full bg-sky-400 origin-left animate-[tvShowcaseBar_10s_linear_1]"
+        />
+      </div>
     </div>
   );
 }

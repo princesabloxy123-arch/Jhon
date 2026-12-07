@@ -34,7 +34,7 @@ function sanitizeUrl(raw: unknown): string | null {
 async function fetchJsonWithTimeout<T>(
   url: string,
   init: RequestInit = {},
-  timeoutMs = 4500,
+  timeoutMs = 2200,
 ): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -70,116 +70,135 @@ function extractSearchTopic(rawQuery: string): string {
   return clean.replace(/[?!.]+$/g, '').trim() || rawQuery.trim();
 }
 
-// 1. Keyed Web Search APIs (Tavily / Serper / Brave Search) if configured
+// 1. Keyed Web Search APIs (Tavily / Serper / Brave Search) raced concurrently
 async function tryConfiguredSearchApis(
   topic: string,
   providersUsed: string[],
   providersFailed: string[],
 ): Promise<{ summary: string; links: OpenSweepLink[] } | null> {
-  const links: OpenSweepLink[] = [];
-  const snippets: string[] = [];
+  const racers: Array<Promise<{ provider: string; summary: string; links: OpenSweepLink[] }>> = [];
 
   const tavilyKey = process.env.TAVILY_API_KEY?.trim();
   if (tavilyKey) {
-    try {
-      const data = await fetchJsonWithTimeout<{
-        answer?: string;
-        results?: Array<{ title?: string; url?: string; content?: string }>;
-      }>('https://api.tavily.com/search', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          api_key: tavilyKey,
-          query: topic,
-          search_depth: 'basic',
-          include_answer: true,
-          max_results: 4,
-        }),
-      });
-      if (data.answer) snippets.push(data.answer.trim());
-      for (const r of data.results ?? []) {
-        const uri = sanitizeUrl(r.url);
-        if (uri) {
-          links.push({ title: (r.title || uri).slice(0, 140), uri });
+    racers.push(
+      (async () => {
+        try {
+          const data = await fetchJsonWithTimeout<{
+            answer?: string;
+            results?: Array<{ title?: string; url?: string; content?: string }>;
+          }>('https://api.tavily.com/search', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              api_key: tavilyKey,
+              query: topic,
+              search_depth: 'basic',
+              include_answer: true,
+              max_results: 4,
+            }),
+          });
+          const links: OpenSweepLink[] = [];
+          const snippets: string[] = [];
+          if (data.answer) snippets.push(data.answer.trim());
+          for (const r of data.results ?? []) {
+            const uri = sanitizeUrl(r.url);
+            if (uri) links.push({ title: (r.title || uri).slice(0, 140), uri });
+            if (r.content && snippets.length < 2) {
+              snippets.push(r.content.trim().slice(0, 240));
+            }
+          }
+          if (snippets.length === 0 && links.length === 0) throw new Error('Empty Tavily');
+          return { provider: 'Tavily Search API', summary: snippets.join(' '), links };
+        } catch (err) {
+          providersFailed.push('Tavily');
+          throw err;
         }
-        if (r.content && snippets.length < 2) {
-          snippets.push(r.content.trim().slice(0, 260));
-        }
-      }
-      if (snippets.length > 0 || links.length > 0) {
-        providersUsed.push('Tavily Search API');
-        return { summary: snippets.join(' '), links };
-      }
-    } catch {
-      providersFailed.push('Tavily');
-    }
+      })(),
+    );
   }
 
   const serperKey = process.env.SERPER_API_KEY?.trim();
   if (serperKey) {
-    try {
-      const data = await fetchJsonWithTimeout<{
-        answerBox?: { answer?: string; snippet?: string };
-        organic?: Array<{ title?: string; link?: string; snippet?: string }>;
-      }>('https://google.serper.dev/search', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-API-KEY': serperKey,
-        },
-        body: JSON.stringify({ q: topic, gl: 'br', hl: 'pt-br', num: 4 }),
-      });
-      if (data.answerBox?.answer) snippets.push(data.answerBox.answer);
-      else if (data.answerBox?.snippet) snippets.push(data.answerBox.snippet);
-      for (const r of data.organic ?? []) {
-        const uri = sanitizeUrl(r.link);
-        if (uri) links.push({ title: (r.title || uri).slice(0, 140), uri });
-        if (r.snippet && snippets.length < 2) snippets.push(r.snippet.trim());
-      }
-      if (snippets.length > 0 || links.length > 0) {
-        providersUsed.push('Serper Google API');
-        return { summary: snippets.join(' '), links };
-      }
-    } catch {
-      providersFailed.push('Serper');
-    }
+    racers.push(
+      (async () => {
+        try {
+          const data = await fetchJsonWithTimeout<{
+            answerBox?: { answer?: string; snippet?: string };
+            organic?: Array<{ title?: string; link?: string; snippet?: string }>;
+          }>('https://google.serper.dev/search', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-API-KEY': serperKey,
+            },
+            body: JSON.stringify({ q: topic, gl: 'br', hl: 'pt-br', num: 4 }),
+          });
+          const links: OpenSweepLink[] = [];
+          const snippets: string[] = [];
+          if (data.answerBox?.answer) snippets.push(data.answerBox.answer);
+          else if (data.answerBox?.snippet) snippets.push(data.answerBox.snippet);
+          for (const r of data.organic ?? []) {
+            const uri = sanitizeUrl(r.link);
+            if (uri) links.push({ title: (r.title || uri).slice(0, 140), uri });
+            if (r.snippet && snippets.length < 2) snippets.push(r.snippet.trim());
+          }
+          if (snippets.length === 0 && links.length === 0) throw new Error('Empty Serper');
+          return { provider: 'Serper Google API', summary: snippets.join(' '), links };
+        } catch (err) {
+          providersFailed.push('Serper');
+          throw err;
+        }
+      })(),
+    );
   }
 
   const braveKey = process.env.BRAVE_SEARCH_API_KEY?.trim();
   if (braveKey) {
-    try {
-      const data = await fetchJsonWithTimeout<{
-        web?: {
-          results?: Array<{ title?: string; url?: string; description?: string }>;
-        };
-      }>(
-        `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(
-          topic,
-        )}&count=4`,
-        {
-          headers: {
-            Accept: 'application/json',
-            'X-Subscription-Token': braveKey,
-          },
-        },
-      );
-      for (const r of data.web?.results ?? []) {
-        const uri = sanitizeUrl(r.url);
-        if (uri) links.push({ title: (r.title || uri).slice(0, 140), uri });
-        if (r.description && snippets.length < 2) {
-          snippets.push(r.description.replace(/<[^>]+>/g, '').trim());
+    racers.push(
+      (async () => {
+        try {
+          const data = await fetchJsonWithTimeout<{
+            web?: {
+              results?: Array<{ title?: string; url?: string; description?: string }>;
+            };
+          }>(
+            `https://api.search.brave.com/res/v1/web/search?q=${encodeURIComponent(
+              topic,
+            )}&count=4`,
+            {
+              headers: {
+                Accept: 'application/json',
+                'X-Subscription-Token': braveKey,
+              },
+            },
+          );
+          const links: OpenSweepLink[] = [];
+          const snippets: string[] = [];
+          for (const r of data.web?.results ?? []) {
+            const uri = sanitizeUrl(r.url);
+            if (uri) links.push({ title: (r.title || uri).slice(0, 140), uri });
+            if (r.description && snippets.length < 2) {
+              snippets.push(r.description.replace(/<[^>]+>/g, '').trim());
+            }
+          }
+          if (snippets.length === 0 && links.length === 0) throw new Error('Empty Brave');
+          return { provider: 'Brave Search API', summary: snippets.join(' '), links };
+        } catch (err) {
+          providersFailed.push('Brave Search');
+          throw err;
         }
-      }
-      if (snippets.length > 0 || links.length > 0) {
-        providersUsed.push('Brave Search API');
-        return { summary: snippets.join(' '), links };
-      }
-    } catch {
-      providersFailed.push('Brave Search');
-    }
+      })(),
+    );
   }
 
-  return null;
+  if (racers.length === 0) return null;
+  try {
+    const win = await Promise.any(racers);
+    providersUsed.push(win.provider);
+    return { summary: win.summary, links: win.links };
+  } catch {
+    return null;
+  }
 }
 
 // 2. Live Weather API (Open-Meteo Geocoding + Forecast)

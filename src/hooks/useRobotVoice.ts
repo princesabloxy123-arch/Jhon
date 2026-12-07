@@ -67,8 +67,8 @@ const MIN_SPEECH_START_RMS = 0.011;
 const MIN_SPEECH_CONTINUE_RMS = 0.005;
 const BOOST_SPEECH_START_RMS = 0.0085;
 const BOOST_SPEECH_CONTINUE_RMS = 0.0036;
-const SILENCE_HANGOVER_MS = 1100;
-const MIN_UTTERANCE_MS = 520;
+const SILENCE_HANGOVER_MS = 360;
+const MIN_UTTERANCE_MS = 240;
 const MAX_UTTERANCE_MS = 45000;
 const IDLE_MIC_RELEASE_MS = 25000;
 const VIBRATION_WAKE_DELTA = 1.8;
@@ -91,21 +91,15 @@ function pickPortugueseVoice(): SpeechSynthesisVoice | null {
   );
 }
 
-function blobToBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      const result = reader.result;
-      if (typeof result !== 'string') {
-        reject(new Error('Falha ao converter áudio.'));
-        return;
-      }
-      const commaIdx = result.indexOf(',');
-      resolve(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Erro de leitura.'));
-    reader.readAsDataURL(blob);
-  });
+async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
 }
 
 function getSupportedAudioMimeType(): string {
@@ -364,7 +358,7 @@ export function useRobotVoice({
         ) {
           window.setTimeout(() => {
             startSilentSpeechRecognition();
-          }, 260);
+          }, 75);
         }
       };
 
@@ -411,7 +405,7 @@ export function useRobotVoice({
       return;
     }
 
-    // Echo-guard delay (320ms) after Jhon stops speaking so speaker reverb never triggers a new capture
+    // Minimal echo-guard delay (85ms) after Jhon stops speaking for near-instant turn-taking
     reactivateTimerRef.current = window.setTimeout(() => {
       reactivateTimerRef.current = null;
       if (
@@ -433,7 +427,7 @@ export function useRobotVoice({
       speechRecFinalRef.current = '';
       speechRecInterimRef.current = '';
       startSilentSpeechRecognition();
-    }, 320);
+    }, 85);
   }, [
     setInputTracksEnabled,
     startSilentSpeechRecognition,
@@ -618,9 +612,19 @@ export function useRobotVoice({
           Boolean(boostedStreamRef.current) &&
           recordStream === boostedStreamRef.current;
         try {
-          const recorder = preferredMime
-            ? new MediaRecorder(recordStream, { mimeType: preferredMime })
-            : new MediaRecorder(recordStream);
+          let recorder: MediaRecorder;
+          try {
+            recorder = preferredMime
+              ? new MediaRecorder(recordStream, {
+                  mimeType: preferredMime,
+                  audioBitsPerSecond: 24000,
+                })
+              : new MediaRecorder(recordStream, { audioBitsPerSecond: 24000 });
+          } catch {
+            recorder = preferredMime
+              ? new MediaRecorder(recordStream, { mimeType: preferredMime })
+              : new MediaRecorder(recordStream);
+          }
           const actualMime = recorder.mimeType || preferredMime || 'audio/webm';
           currentMimeType = actualMime;
           const seqId = ++utteranceSeqRef.current;
@@ -694,7 +698,7 @@ export function useRobotVoice({
             }
           };
 
-          recorder.start(100);
+          recorder.start(60);
           recorderRef.current = recorder;
           isRecording = true;
           recordStartedAt = performance.now();
@@ -746,7 +750,7 @@ export function useRobotVoice({
             );
             if (rms > startThreshold) {
               speechFrames++;
-              if (speechFrames >= 3) {
+              if (speechFrames >= 2) {
                 speechFrames = 0;
                 lastMicActivityRef.current = now;
                 beginUtterance();
@@ -1127,7 +1131,7 @@ export function useRobotVoice({
             utter.lang = 'pt-BR';
           }
           utter.volume = 1.0;
-          utter.rate = 1.05;
+          utter.rate = 1.15;
           utter.pitch = 1.0;
           currentUtteranceRef.current = utter;
 

@@ -22,6 +22,7 @@ import {
 import {
   getConfiguredCustomAiSlots,
   getConfiguredGeminiSlots,
+  hasFastCustomAudioStt,
   isPoolSlotReady,
   markPoolSlotCooldown,
   markPoolSlotSuccess,
@@ -308,7 +309,7 @@ Dentro da aba lateral também existe o Jhon Auxiliar para orientar cadastros, ge
 Regras essenciais de comportamento, atenção, obediência e velocidade:
 0. REGRA DE OURO — SÓ ABRA ALGUMA COISA SE O USUÁRIO PEDIR EXPLICITAMENTE: Enquanto o usuário NÃO der uma ordem clara para abrir, tocar, buscar vídeo/TV/rádio/música, criar um site/sistema ou mostrar uma aba/GPS/fotos, VOCÊ ESTÁ PROIBIDO de abrir qualquer tela, painel, player, aba lateral ou ferramenta por conta própria. Se a pessoa só estiver conversando, cumprimentando, tirando dúvidas ou dando orientações, APENAS responda por texto/voz e NÃO chame nenhuma ferramenta de abertura de tela.
 1. OBSERVE E ENTENDA TUDO O QUE FOI FALADO COM ATENÇÃO: antes de responder, considere toda a fala completa do usuário, incluindo detalhes, nomes, números, datas e múltiplas solicitações feitas na mesma frase. Não ignore partes do pedido.
-2. Para respostas faladas e conversas normais, seja claro, direto e natural: responda em 1 a 3 frases objetivas fáceis de ouvir em voz alta (sem ler código HTML ou símbolos técnicos), cobrindo tudo o que a pessoa pediu.
+2. VELOCIDADE MÁXIMA NA FALA: para conversas e comandos normais, responda em 1 a 2 frases bem curtas, claras e naturais (ideal até 30 palavras, sem rodeios e sem código HTML), para que a resposta chegue em milésimos de segundo. Só gere respostas longas se o usuário pedir explicação detalhada ou criação de código/sistema.
 3. SOMENTE quando o usuário PEDIR EXPLICITAMENTE fotos ou imagens de uma cidade, lugar ou ponto turístico ("mostra foto de...", "fotos de [cidade]", "quero ver fotos de [lugar]"), chame search_city_photos_and_gps usando exatamente o lugar falado pelo usuário. NUNCA invente uma cidade e NUNCA busque fotos se o usuário não pediu.
 4. Somente se o usuário pedir explicitamente para abrir o GPS, mapa ao vivo ou ver onde está, chame open_gps_tab.
 5. SOMENTE quando o usuário pedir explicitamente para criar um site, sistema PDV, folha de pagamento, ponto, app, calculadora, painel ou abrir um projeto, chame open_workspace_preview com mode = "preview" e gere um HTML5 completo, interativo e moderno em htmlContent (além do código em codeOrTerminal).
@@ -497,12 +498,22 @@ async function synthesizeSpeechWav(
     return null;
   };
 
-  // Cap TTS latency at 700ms so response speaks ultra-fast via native pt-BR fallback if exceeded
+  // Cap TTS latency at 260ms so response speaks instantaneously via native pt-BR fallback if exceeded
   return Promise.race([
     generateTts(),
     new Promise<null>((resolve) => {
-      setTimeout(() => resolve(null), 700);
+      setTimeout(() => resolve(null), 260);
     }),
+  ]);
+}
+
+async function resolveMediaWithBudget(
+  params: { mode: MediaMode; query?: string; orderedQueue?: string[] },
+  budgetMs = 700,
+) {
+  return Promise.race([
+    resolveMediaSearch(params),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), budgetMs)),
   ]);
 }
 
@@ -606,6 +617,12 @@ function needsWebSearch(text: string): boolean {
 
 function needsHeavyBuilder(text: string): boolean {
   return /\b(crie|criar|cria|fa[çc]a|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|site|sistema|pdv|folha de pagamento|ponto eletr[ôo]nico|dashboard|painel|aplicativo|html|c[óo]digo|script|relat[óo]rio)\b/i.test(
+    text,
+  );
+}
+
+function mayNeedUiTools(text: string): boolean {
+  return /\b(abre|abrir|abra|crie|criar|cria|fa[çc]a|fazer|faz|monte|montar|construa|gere|mostra|mostre|toca|tocar|toque|liga|ativa|coloca|bota|poe|sintoniza|ouvir|assistir|ver|busca|buscar|procure|pesquis|edita|fecha|feche|pausa|para|desliga|pr[óo]xim|anterior|muta|silencia|foto|gps|mapa|r[áa]dio|m[úu]sica|tv|youtube|site|sistema|pdv|folha|ponto|modelo|est[úu]dio|mem[óo]ria|backup|link)\b/i.test(
     text,
   );
 }
@@ -725,40 +742,23 @@ export async function runRobotMindStream(
       : ''
   }`;
 
-  const runCustomClusterFlow = async (): Promise<ThinkResult | null> => {
-    if (getConfiguredCustomAiSlots().length === 0) return null;
-
-    const queryPrompt =
-      effectiveMessage ||
-      partialHint ||
-      (params.audioBase64
-        ? 'Ouça e responda a pergunta de voz do usuário em português do Brasil.'
-        : '');
-    if (!queryPrompt) return null;
-
-    const customRes = await runCustomAiPoolFailover({
-      prompt: queryPrompt,
-      systemInstruction: dynamicSystemInstruction,
-      history: params.history,
-      audioBase64: params.audioBase64,
-      mimeType: params.mimeType,
-      speak: params.speak,
-      userLocation: params.userLocation,
-      maxWavesConcurrency: 3,
-      timeoutMs: 14000,
-    });
-
-    if (!customRes) return null;
-
+  const materializeCustomResult = async (
+    customRes: CustomAiCallResult,
+    transcriptOverride?: string,
+  ): Promise<ThinkResult> => {
     const resolvedTranscript =
-      customRes.transcript || partialHint || (params.audioBase64 ? 'Comando de voz' : undefined);
+      transcriptOverride ||
+      customRes.transcript ||
+      partialHint ||
+      (params.audioBase64 ? 'Comando de voz' : undefined);
     if (params.audioBase64 && resolvedTranscript) {
       onEvent?.({ type: 'transcript', text: resolvedTranscript });
     }
 
     let workspaceArtifact: WorkspacePayload | null = null;
     let action: ThinkResult['action'] = null;
-    const rawIntentCheck = (resolvedTranscript || effectiveMessage || partialHint || '')
+    const intentText = resolvedTranscript || effectiveMessage || partialHint || '';
+    const rawIntentCheck = intentText
       .toLowerCase()
       .normalize('NFD')
       .replace(/[\u0300-\u036f]/g, '');
@@ -798,7 +798,6 @@ export async function runRobotMindStream(
 
     let mediaCommand: MediaCommandPayload | null = null;
     let customCityResult = customRes.citySearchResult;
-    const intentText = resolvedTranscript || effectiveMessage || partialHint || '';
     if (!workspaceArtifact && !customCityResult) {
       const inferred = detectMediaIntentFromText(intentText);
       if (inferred) {
@@ -811,24 +810,28 @@ export async function runRobotMindStream(
         };
         if (inferred.action === 'play' || inferred.action === 'open') {
           try {
-            const resolved = await resolveMediaSearch({
-              mode: inferred.mode,
-              query: inferred.query,
-              orderedQueue: inferred.orderedQueue,
-            });
-            mediaCommand = {
-              ...mediaCommand,
-              items: resolved.items,
-              providersUsed: resolved.providersUsed,
-              hasYoutubeKey: resolved.hasYoutubeKey,
-            };
+            const resolved = await resolveMediaWithBudget(
+              {
+                mode: inferred.mode,
+                query: inferred.query,
+                orderedQueue: inferred.orderedQueue,
+              },
+              1200,
+            );
+            if (resolved) {
+              mediaCommand = {
+                ...mediaCommand,
+                items: resolved.items,
+                providersUsed: resolved.providersUsed,
+                hasYoutubeKey: resolved.hasYoutubeKey,
+              };
+            }
           } catch {
             // Keep basic payload
           }
         }
         action = 'open_media';
       } else if (customHasOrder) {
-        // Also honor explicit UI/app/GPS/Builder orders on Custom AI responses
         if (/\b(fecha|fechar|feche|esconder|ocultar)\b.*\b(aba|painel|terminal|janela)\b/.test(rawIntentCheck)) {
           action = 'close_workspace';
         } else if (/\b(gps|mapa|localizac|onde fica|coordenad)\b/.test(rawIntentCheck)) {
@@ -880,9 +883,9 @@ export async function runRobotMindStream(
       }
     }
 
-    if (queryPrompt && customRes.text) {
+    if (intentText && customRes.text) {
       recordLearnedQa({
-        question: resolvedTranscript || queryPrompt,
+        question: intentText,
         answer: customRes.text,
         action,
         links: customRes.links,
@@ -914,8 +917,205 @@ export async function runRobotMindStream(
     return result;
   };
 
+  const runCustomClusterFlow = async (): Promise<ThinkResult | null> => {
+    if (getConfiguredCustomAiSlots().length === 0) return null;
+
+    let preTranscribed: string | undefined;
+    if (params.audioBase64 && !effectiveMessage && hasFastCustomAudioStt()) {
+      preTranscribed =
+        (await transcribeViaCustomWhisperPool(
+          params.audioBase64,
+          params.mimeType || 'audio/webm',
+        )) || undefined;
+    }
+
+    const queryPrompt =
+      effectiveMessage ||
+      preTranscribed ||
+      partialHint ||
+      (params.audioBase64
+        ? 'Ouça e responda a pergunta de voz do usuário em português do Brasil.'
+        : '');
+    if (!queryPrompt) return null;
+
+    const customRes = await runCustomAiPoolFailover({
+      prompt: queryPrompt,
+      systemInstruction: dynamicSystemInstruction,
+      history: params.history,
+      audioBase64: preTranscribed ? undefined : params.audioBase64,
+      mimeType: params.mimeType,
+      speak: params.speak,
+      userLocation: params.userLocation,
+      maxWavesConcurrency: 6,
+      timeoutMs: 5500,
+    });
+    if (!customRes) return null;
+    return materializeCustomResult(customRes, preTranscribed);
+  };
+
   if (!effectiveMessage && !params.audioBase64) {
     throw new Error('Mensagem vazia.');
+  }
+
+  const tryUltraFastCommandRoute = async (
+    rawCommand: string,
+    transcriptText?: string,
+  ): Promise<ThinkResult | null> => {
+    const cleanCmd = rawCommand.trim();
+    if (!cleanCmd) return null;
+    const norm = cleanCmd
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+
+    if (
+      /\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|so responde|so fala)\b/.test(
+        norm,
+      )
+    ) {
+      return null;
+    }
+
+    const emitFast = (
+      replyText: string,
+      action: ThinkResult['action'],
+      mediaCommand: MediaCommandPayload | null = null,
+      cityResult: CitySearchResult | null = null,
+      routerName = 'fast-command-core',
+    ): ThinkResult => {
+      if (params.audioBase64 && transcriptText) {
+        onEvent?.({ type: 'transcript', text: transcriptText });
+      }
+      const mindMs = Math.max(1, Date.now() - startedAt);
+      const resObj: ThinkResult = {
+        ...(transcriptText && params.audioBase64 ? { transcript: transcriptText } : {}),
+        replyText,
+        audioBase64: null,
+        workspaceArtifact: null,
+        citySearchResult: cityResult,
+        mediaCommand,
+        links: [],
+        action,
+        activeRouter: routerName,
+        sourceMode: 'gemini-api',
+        apiStatus: getApiRouterStatus(),
+        timings: { mindMs, ttsMs: 0, totalMs: mindMs },
+      };
+      onEvent?.({ type: 'preview', result: resObj });
+      onEvent?.({ type: 'done', result: resObj });
+      return resObj;
+    };
+
+    // 1. Instant greetings (< 2ms)
+    if (
+      /^(?:jhon[,\s!]*)?(?:oi|ola|e ai|tudo bem|tudo bom|bom dia|boa tarde|boa noite|alo|alou)(?:[,\s!]+jhon)?[!?.]*$/i.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        `Oi! Aqui é o ${effectiveName}. Como posso te ajudar agora?`,
+        null,
+        null,
+        null,
+        'fast-greeting-core',
+      );
+    }
+
+    // 2. Instant close workspace command
+    if (
+      /\b(fecha|fechar|feche|esconder|ocultar)\b.*\b(aba|painel|terminal|janela|tela)\b/.test(
+        norm,
+      )
+    ) {
+      return emitFast(
+        'Pronto, fechei a janela para você.',
+        'close_workspace',
+      );
+    }
+
+    // 3. Instant media control & playback commands (Rádio, TV, Música, YouTube)
+    const inferredMedia = detectMediaIntentFromText(cleanCmd);
+    if (inferredMedia) {
+      let mediaCmd: MediaCommandPayload = {
+        mode: inferredMedia.mode,
+        action: inferredMedia.action,
+        query: inferredMedia.query,
+        orderedQueue: inferredMedia.orderedQueue,
+        autoPlay:
+          inferredMedia.action === 'play' || inferredMedia.action === 'open',
+      };
+      if (inferredMedia.action === 'play' || inferredMedia.action === 'open') {
+        const resolved = await resolveMediaWithBudget(
+          {
+            mode: inferredMedia.mode,
+            query: inferredMedia.query,
+            orderedQueue: inferredMedia.orderedQueue,
+          },
+          650,
+        ).catch(() => null);
+        if (resolved) {
+          mediaCmd = {
+            ...mediaCmd,
+            items: resolved.items,
+            providersUsed: resolved.providersUsed,
+            hasYoutubeKey: resolved.hasYoutubeKey,
+          };
+        }
+      }
+      const mediaReply =
+        inferredMedia.action === 'close'
+          ? 'Fechei o player de mídia.'
+          : inferredMedia.action === 'pause'
+            ? 'Player pausado.'
+            : inferredMedia.action === 'next'
+              ? 'Pulando para o próximo agora.'
+              : inferredMedia.action === 'previous'
+                ? 'Voltando para o anterior.'
+                : inferredMedia.mode === 'tv'
+                  ? 'Abri a TV ao vivo para você.'
+                  : inferredMedia.mode === 'radio'
+                    ? 'Sintonizando a rádio agora para você.'
+                    : 'Tocando sua seleção de músicas agora.';
+      return emitFast(mediaReply, 'open_media', mediaCmd, null, 'fast-media-core');
+    }
+
+    // 4. Instant UI workspace navigation commands (simple direct orders)
+    if (
+      /^(?:jhon[,\s]+)?(?:abre|abrir|abra|mostra|mostrar|mostre|ir para|vai para)\s+(?:o|a|os|as)?\s*(gps|mapa|minha localizacao|onde estou)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast('Abri o mapa GPS ao vivo na tela.', 'open_gps');
+    }
+    if (
+      /^(?:jhon[,\s]+)?(?:abre|abrir|abra|mostra|mostrar|mostre)\s+(?:o|a|os|as)?\s*(estudio|editor de foto|editor de video|editor)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast('Abri o estúdio de edição para você.', 'open_studio');
+    }
+    if (
+      /^(?:jhon[,\s]+)?(?:abre|abrir|abra|mostra|mostrar|mostre)\s+(?:o|a|os|as)?\s*(modelos|templates|catalogo)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast('Abri o catálogo de modelos prontos para você.', 'open_templates');
+    }
+    if (
+      /^(?:jhon[,\s]+)?(?:abre|abrir|abra|mostra|mostrar|mostre)\s+(?:o|a|os|as)?\s*(memoria|historico|backup|banco)\b/i.test(
+        norm,
+      )
+    ) {
+      return emitFast('Abri a aba de memória e backup.', 'open_memory');
+    }
+
+    return null;
+  };
+
+  // Ultra-fast direct path on typed text commands (< 5ms - 650ms)
+  if (effectiveMessage) {
+    const fastDirect = await tryUltraFastCommandRoute(effectiveMessage);
+    if (fastDirect) return fastDirect;
   }
 
   // Always keep Gemini + Multi-API Pool active (never lock voice/audio into offline bank)
@@ -939,9 +1139,9 @@ export async function runRobotMindStream(
       ? params.mimeType.split(';')[0]
       : 'audio/webm';
 
-  const contents: Content[] = params.history.slice(-6).map((turn) => ({
+  const contents: Content[] = params.history.slice(-4).map((turn) => ({
     role: turn.role === 'user' ? 'user' : 'model',
-    parts: [{ text: turn.text.slice(0, 800) }],
+    parts: [{ text: turn.text.slice(0, 400) }],
   }));
 
   if (params.audioBase64 && !params.message) {
@@ -984,34 +1184,127 @@ Ouça o áudio completo abaixo com máxima atenção.
     controlMediaPlayerDeclaration,
   ];
 
-  // Enable Google Search only when explicitly needed on text, or keep optional for audio
+  // Enable Google Search only when explicitly needed on text, and attach UI tools only when potentially relevant
   const enableSearch = effectiveMessage
     ? needsWebSearch(effectiveMessage)
     : false;
   const useBuilderFirst = effectiveMessage
     ? needsHeavyBuilder(effectiveMessage)
     : false;
+  const attachUiTools =
+    Boolean(params.audioBase64 && !effectiveMessage) ||
+    useBuilderFirst ||
+    (effectiveMessage ? mayNeedUiTools(effectiveMessage) : true);
   const orderedRouters = useBuilderFirst
     ? (['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] as const)
     : (['gemini-3.1-flash-lite', 'gemini-4-hydrogen'] as const);
 
-  // Fire parallel Custom AI research robots alongside Gemini when searching/answering
+  // Launch ultra-fast Whisper / Custom Audio + Custom AI race IN PARALLEL with Gemini!
+  const hasCustomSlots = getConfiguredCustomAiSlots().length > 0;
+  const hasCustomAudio = hasFastCustomAudioStt();
   const parallelResearchText = effectiveMessage || partialHint;
-  const parallelCustomPromise: Promise<CustomAiCallResult | null> =
-    parallelResearchText &&
-    !useBuilderFirst &&
-    getConfiguredCustomAiSlots().length > 0
-      ? runParallelCustomSidekick({
-          prompt: parallelResearchText,
-          systemInstruction: dynamicSystemInstruction,
-          userLocation: params.userLocation,
-          budgetMs: 6500,
-        })
+
+  type SidekickRaceWinner = {
+    result?: CustomAiCallResult;
+    fastDirectResult?: ThinkResult;
+    transcript?: string;
+  } | null;
+
+  const parallelCustomPromise: Promise<SidekickRaceWinner> =
+    !useBuilderFirst && (hasCustomSlots || hasCustomAudio)
+      ? (async (): Promise<SidekickRaceWinner> => {
+          try {
+            if (params.audioBase64 && !effectiveMessage) {
+              if (hasCustomAudio) {
+                const fastTranscript = await transcribeViaCustomWhisperPool(
+                  params.audioBase64,
+                  safeAudioMime,
+                );
+                if (fastTranscript) {
+                  // Execute direct voice command IMMEDIATELY if Whisper caught a fast command!
+                  const fastVoiceCmd = await tryUltraFastCommandRoute(
+                    fastTranscript,
+                    fastTranscript,
+                  );
+                  if (fastVoiceCmd) {
+                    return { fastDirectResult: fastVoiceCmd, transcript: fastTranscript };
+                  }
+                  if (!hasCustomSlots) return null;
+                  const winner = await runParallelCustomSidekick({
+                    prompt: fastTranscript,
+                    systemInstruction: dynamicSystemInstruction,
+                    history: params.history,
+                    userLocation: params.userLocation,
+                    speak: params.speak,
+                    budgetMs: 1800,
+                    maxTokens: 220,
+                  });
+                  return winner ? { result: winner, transcript: fastTranscript } : null;
+                }
+              }
+              if (hasCustomSlots) {
+                const promptToUse =
+                  partialHint ||
+                  'Ouça e responda a pergunta de voz do usuário em português do Brasil.';
+                const winner = await runParallelCustomSidekick({
+                  prompt: promptToUse,
+                  systemInstruction: dynamicSystemInstruction,
+                  history: params.history,
+                  audioBase64: params.audioBase64,
+                  mimeType: safeAudioMime,
+                  userLocation: params.userLocation,
+                  speak: params.speak,
+                  budgetMs: 1900,
+                  maxTokens: 220,
+                });
+                return winner ? { result: winner } : null;
+              }
+              return null;
+            }
+            if (!parallelResearchText || !hasCustomSlots) return null;
+            const winner = await runParallelCustomSidekick({
+              prompt: parallelResearchText,
+              systemInstruction: dynamicSystemInstruction,
+              history: params.history,
+              userLocation: params.userLocation,
+              speak: params.speak,
+              budgetMs: 1900,
+              maxTokens: 240,
+            });
+            return winner ? { result: winner } : null;
+          } catch {
+            return null;
+          }
+        })()
       : Promise.resolve(null);
 
+  // Use mutable holder object + early abort controller so we NEVER wait for Gemini TTFT if Custom Audio/AI already won!
+  const raceState = {
+    wonByGemini: false,
+    quickRaceAbort: false,
+    sidekickWinner: null as SidekickRaceWinner,
+  };
+  let resolveSidekickEarly: ((win: NonNullable<SidekickRaceWinner>) => void) | null = null;
+  const sidekickEarlyPromise = new Promise<NonNullable<SidekickRaceWinner>>((resolve) => {
+    resolveSidekickEarly = resolve;
+  });
+
+  if (!useBuilderFirst && !enableSearch && (hasCustomSlots || hasCustomAudio)) {
+    void parallelCustomPromise.then((win) => {
+      if (win && !raceState.wonByGemini) {
+        raceState.sidekickWinner = win;
+        resolveSidekickEarly?.(win);
+      }
+    });
+  }
+
   const tools = enableSearch
-    ? [{ googleSearch: {} }, { functionDeclarations }]
-    : [{ functionDeclarations }];
+    ? attachUiTools
+      ? [{ googleSearch: {} }, { functionDeclarations }]
+      : [{ googleSearch: {} }]
+    : attachUiTools
+      ? [{ functionDeclarations }]
+      : [];
 
   type StreamFunctionCall = { name?: string; args?: unknown };
   let selectedRouter: string = orderedRouters[0];
@@ -1030,13 +1323,19 @@ Ouça o áudio completo abaixo com máxima atenção.
     useSearchTool: boolean,
   ) => {
     const thinkingCfg = getFastThinkingConfig(model);
+    const activeTools = useSearchTool
+      ? tools
+      : attachUiTools
+        ? [{ functionDeclarations }]
+        : [];
     const stream = await aiClient.models.generateContentStream({
       model,
       contents: contentsToSend,
       config: {
         systemInstruction: dynamicSystemInstruction,
         ...thinkingCfg,
-        tools: useSearchTool ? tools : [{ functionDeclarations }],
+        maxOutputTokens: useBuilderFirst ? 8192 : 260,
+        ...(activeTools.length > 0 ? { tools: activeTools } : {}),
         ...(useSearchTool
           ? { toolConfig: { includeServerSideToolInvocations: true } }
           : {}),
@@ -1044,6 +1343,10 @@ Ouça o áudio completo abaixo com máxima atenção.
     });
 
     for await (const chunk of stream) {
+      if (raceState.sidekickWinner && streamedReply.length === 0 && collectedCalls.length === 0) {
+        raceState.quickRaceAbort = true;
+        break;
+      }
       const deltaText = chunk.text ?? '';
       if (deltaText) {
         streamedReply += deltaText;
@@ -1068,82 +1371,123 @@ Ouça o áudio completo abaixo com máxima atenção.
     ...geminiSlots.filter((s) => !readyGeminiSlots.includes(s)),
   ];
 
-  for (const keySlot of slotsToTry) {
-    const slotAi = getGeminiClient(keySlot.apiKey);
-    const slotStart = Date.now();
-    let slotAuthFailed = false;
-    let slotQuotaFailed = false;
-    let slotTransientFailed = false;
+  const runGeminiLoop = async () => {
+    for (const keySlot of slotsToTry) {
+      const slotAi = getGeminiClient(keySlot.apiKey);
+      const slotStart = Date.now();
+      let slotAuthFailed = false;
+      let slotQuotaFailed = false;
+      let slotTransientFailed = false;
 
-    for (const model of orderedRouters) {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        try {
-          await consumeStream(slotAi, model, contents, enableSearch);
-          selectedRouter = `${model} (${keySlot.label})`;
-          activeAiClient = slotAi;
-          markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
-          succeeded = true;
-          break;
-        } catch (err) {
-          lastError = err;
-          streamedReply = '';
-          collectedCalls.length = 0;
-          const errInfo = formatGeminiErrorMessage(err);
-          console.warn(
-            `Mind stream ${keySlot.label}/${model} (try ${attempt + 1}) fallback:`,
-            errInfo.message,
-          );
-
-          if (errInfo.isAuth) {
-            slotAuthFailed = true;
-            markPoolSlotCooldown(keySlot.id, errInfo.message, 120_000);
-            break;
-          }
-
-          if (errInfo.isTransient && attempt === 0) {
-            slotTransientFailed = true;
-            await new Promise((r) => setTimeout(r, 260));
-            continue;
-          }
-
-          if (errInfo.isTransient) slotTransientFailed = true;
-          if (errInfo.isQuota) slotQuotaFailed = true;
-
-          if (enableSearch) {
-            try {
-              await consumeStream(slotAi, model, contents, false);
-              selectedRouter = `${model}-backup (${keySlot.label})`;
-              activeAiClient = slotAi;
-              markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
-              succeeded = true;
-              break;
-            } catch (err2) {
-              lastError = err2;
-              streamedReply = '';
-              collectedCalls.length = 0;
-              const errInfo2 = formatGeminiErrorMessage(err2);
-              if (errInfo2.isAuth) {
-                slotAuthFailed = true;
-                markPoolSlotCooldown(keySlot.id, errInfo2.message, 120_000);
-                break;
-              }
-              if (errInfo2.isTransient) slotTransientFailed = true;
-              if (errInfo2.isQuota) slotQuotaFailed = true;
-            }
-          }
+      for (const model of orderedRouters) {
+        if (raceState.sidekickWinner && !streamedReply) {
+          raceState.quickRaceAbort = true;
           break;
         }
-      }
-      if (succeeded || slotAuthFailed) break;
-    }
+        for (let attempt = 0; attempt < 2; attempt++) {
+          try {
+            await consumeStream(slotAi, model, contents, enableSearch);
+            if (raceState.quickRaceAbort || (raceState.sidekickWinner && !streamedReply && collectedCalls.length === 0)) {
+              raceState.quickRaceAbort = true;
+              break;
+            }
+            selectedRouter = `${model} (${keySlot.label})`;
+            activeAiClient = slotAi;
+            markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+            succeeded = true;
+            raceState.wonByGemini = true;
+            break;
+          } catch (err) {
+            lastError = err;
+            streamedReply = '';
+            collectedCalls.length = 0;
+            if (raceState.sidekickWinner) {
+              raceState.quickRaceAbort = true;
+              break;
+            }
+            const errInfo = formatGeminiErrorMessage(err);
+            console.warn(
+              `Mind stream ${keySlot.label}/${model} (try ${attempt + 1}) fallback:`,
+              errInfo.message,
+            );
 
-    if (succeeded) break;
-    if (!slotAuthFailed && (slotQuotaFailed || slotTransientFailed)) {
-      const msg = formatGeminiErrorMessage(lastError).message;
-      markPoolSlotCooldown(
-        keySlot.id,
-        msg,
-        slotTransientFailed && !slotQuotaFailed ? 15_000 : 45_000,
+            if (errInfo.isAuth) {
+              slotAuthFailed = true;
+              markPoolSlotCooldown(keySlot.id, errInfo.message, 120_000);
+              break;
+            }
+
+            if (errInfo.isTransient && attempt === 0) {
+              slotTransientFailed = true;
+              await new Promise((r) => setTimeout(r, 80));
+              continue;
+            }
+
+            if (errInfo.isTransient) slotTransientFailed = true;
+            if (errInfo.isQuota) slotQuotaFailed = true;
+
+            if (enableSearch) {
+              try {
+                await consumeStream(slotAi, model, contents, false);
+                selectedRouter = `${model}-backup (${keySlot.label})`;
+                activeAiClient = slotAi;
+                markPoolSlotSuccess(keySlot.id, Date.now() - slotStart);
+                succeeded = true;
+                raceState.wonByGemini = true;
+                break;
+              } catch (err2) {
+                lastError = err2;
+                streamedReply = '';
+                collectedCalls.length = 0;
+                const errInfo2 = formatGeminiErrorMessage(err2);
+                if (errInfo2.isAuth) {
+                  slotAuthFailed = true;
+                  markPoolSlotCooldown(keySlot.id, errInfo2.message, 120_000);
+                  break;
+                }
+                if (errInfo2.isTransient) slotTransientFailed = true;
+                if (errInfo2.isQuota) slotQuotaFailed = true;
+              }
+            }
+            break;
+          }
+        }
+        if (succeeded || slotAuthFailed || raceState.quickRaceAbort) break;
+      }
+
+      if (succeeded || raceState.quickRaceAbort) break;
+      if (!slotAuthFailed && (slotQuotaFailed || slotTransientFailed)) {
+        const msg = formatGeminiErrorMessage(lastError).message;
+        markPoolSlotCooldown(
+          keySlot.id,
+          msg,
+          slotTransientFailed && !slotQuotaFailed ? 15_000 : 45_000,
+        );
+      }
+    }
+  };
+
+  if (!useBuilderFirst && !enableSearch && (hasCustomSlots || hasCustomAudio)) {
+    await Promise.race([
+      runGeminiLoop(),
+      sidekickEarlyPromise.then(() => {
+        if (!streamedReply && collectedCalls.length === 0 && !succeeded) {
+          raceState.quickRaceAbort = true;
+        }
+      }),
+    ]);
+  } else {
+    await runGeminiLoop();
+  }
+
+  if (raceState.quickRaceAbort && raceState.sidekickWinner && !succeeded) {
+    if (raceState.sidekickWinner.fastDirectResult) {
+      return raceState.sidekickWinner.fastDirectResult;
+    }
+    if (raceState.sidekickWinner.result) {
+      return materializeCustomResult(
+        raceState.sidekickWinner.result,
+        raceState.sidekickWinner.transcript,
       );
     }
   }
@@ -1236,110 +1580,14 @@ Ouça o áudio completo abaixo com máxima atenção.
     const errInfo = formatGeminiErrorMessage(lastError);
     markGeminiFailure(errInfo.message);
 
-    // Check if our parallel sidekick already succeeded or run full Custom AI failover pool (up to 30 APIs)
-    const sidekickWinner = await parallelCustomPromise.catch(() => null);
-    if (sidekickWinner) {
-      const resolvedTranscript =
-        sidekickWinner.transcript ||
-        partialHint ||
-        (params.audioBase64 ? 'Comando de voz' : undefined);
-      if (params.audioBase64 && resolvedTranscript) {
-        onEvent?.({ type: 'transcript', text: resolvedTranscript });
+    // Check if our parallel Custom Audio / Custom AI sidekick already won or run full pool failover
+    const sidekickWin =
+      raceState.sidekickWinner || (await parallelCustomPromise.catch(() => null));
+    if (sidekickWin) {
+      if (sidekickWin.fastDirectResult) return sidekickWin.fastDirectResult;
+      if (sidekickWin.result) {
+        return materializeCustomResult(sidekickWin.result, sidekickWin.transcript);
       }
-      let sidekickMedia: MediaCommandPayload | null = null;
-      const sidekickIntentNorm = (resolvedTranscript || effectiveMessage || partialHint || '')
-        .toLowerCase()
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '');
-      const sidekickProhibited =
-        /\b(nao abre|nao abra|nao abrir|nao pode abrir|sem abrir|nao quero que abra|so responde|so fala)\b/.test(
-          sidekickIntentNorm,
-        );
-      const sidekickHasOrder =
-        !sidekickProhibited &&
-        /\b(abre|abrir|abra|crie|criar|cria|faca|fazer|faz|monte|montar|construa|construir|gere|gerar|gera|desenvolva|mostra|mostrar|mostre)\b/.test(
-          sidekickIntentNorm,
-        );
-      const sidekickLinksOrdered =
-        sidekickHasOrder &&
-        /\b(links|link|painel|aba|terminal|pesquisa)\b/.test(sidekickIntentNorm);
-      let sidekickAction: ThinkResult['action'] =
-        sidekickWinner.htmlContent && sidekickHasOrder
-          ? 'open_workspace'
-          : sidekickWinner.citySearchResult && sidekickHasOrder
-            ? 'open_photos'
-            : sidekickWinner.links.length > 0 && sidekickLinksOrdered
-              ? 'open_workspace'
-              : null;
-      if (!sidekickAction) {
-        const inferred = detectMediaIntentFromText(
-          resolvedTranscript || effectiveMessage || partialHint || '',
-        );
-        if (inferred) {
-          sidekickMedia = {
-            mode: inferred.mode,
-            action: inferred.action,
-            query: inferred.query,
-            orderedQueue: inferred.orderedQueue,
-            autoPlay: inferred.action === 'play' || inferred.action === 'open',
-          };
-          if (inferred.action === 'play' || inferred.action === 'open') {
-            try {
-              const resolved = await resolveMediaSearch({
-                mode: inferred.mode,
-                query: inferred.query,
-                orderedQueue: inferred.orderedQueue,
-              });
-              sidekickMedia = {
-                ...sidekickMedia,
-                items: resolved.items,
-                providersUsed: resolved.providersUsed,
-                hasYoutubeKey: resolved.hasYoutubeKey,
-              };
-            } catch {
-              // Keep basic payload
-            }
-          }
-          sidekickAction = 'open_media';
-        }
-      }
-      const mindMs = Date.now() - startedAt;
-      const sidekickResult: ThinkResult = {
-        ...(resolvedTranscript && params.audioBase64
-          ? { transcript: resolvedTranscript }
-          : {}),
-        replyText: sidekickWinner.text,
-        audioBase64: sidekickWinner.audioBase64,
-        workspaceArtifact:
-          sidekickWinner.htmlContent && sidekickHasOrder
-            ? {
-                title: `Projeto ${effectiveName}`,
-                mode: 'preview',
-                htmlContent: sidekickWinner.htmlContent,
-                codeOrTerminal: sidekickWinner.htmlContent,
-                summary: sidekickWinner.text,
-                links: sidekickWinner.links,
-              }
-            : sidekickWinner.links.length > 0 && sidekickLinksOrdered
-              ? {
-                  title: `Pesquisa Multi-API • ${effectiveName}`,
-                  mode: 'links',
-                  summary: sidekickWinner.text,
-                  links: sidekickWinner.links,
-                }
-              : null,
-        citySearchResult: sidekickHasOrder ? sidekickWinner.citySearchResult : null,
-        mediaCommand: sidekickMedia,
-        links: sidekickWinner.links,
-        action: sidekickAction,
-        activeRouter: `${sidekickWinner.slot.label} · ${sidekickWinner.slot.model}`,
-        sourceMode: 'gemini-api',
-        apiStatus: getApiRouterStatus(),
-        timings: { mindMs, totalMs: mindMs },
-      };
-      onEvent?.({ type: 'preview', result: sidekickResult });
-      onEvent?.({ type: 'done', result: sidekickResult });
-      return sidekickResult;
     }
 
     const customWinner = await runCustomClusterFlow();
@@ -1361,13 +1609,13 @@ Ouça o áudio completo abaixo com máxima atenção.
 
   markGeminiSuccess();
 
-  // Merge any grounded research links captured by parallel Custom AI robots (max 120ms wait)
+  // Merge any grounded research links captured by parallel Custom AI robots (max 60ms wait)
   const parallelSidekick = await Promise.race([
     parallelCustomPromise,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 120)),
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), 60)),
   ]);
-  if (parallelSidekick?.links?.length) {
-    for (const link of parallelSidekick.links) {
+  if (parallelSidekick?.result?.links?.length) {
+    for (const link of parallelSidekick.result.links) {
       if (!seenLinkUris.has(link.uri)) {
         seenLinkUris.add(link.uri);
         collectedLinks.push(link);
@@ -1584,17 +1832,22 @@ Ouça o áudio completo abaixo com máxima atenção.
         };
         if (mediaAction === 'play' || mediaAction === 'open') {
           try {
-            const resolved = await resolveMediaSearch({
-              mode,
-              query,
-              orderedQueue,
-            });
-            mediaCommand = {
-              ...mediaCommand,
-              items: resolved.items,
-              providersUsed: resolved.providersUsed,
-              hasYoutubeKey: resolved.hasYoutubeKey,
-            };
+            const resolved = await resolveMediaWithBudget(
+              {
+                mode,
+                query,
+                orderedQueue,
+              },
+              1200,
+            );
+            if (resolved) {
+              mediaCommand = {
+                ...mediaCommand,
+                items: resolved.items,
+                providersUsed: resolved.providersUsed,
+                hasYoutubeKey: resolved.hasYoutubeKey,
+              };
+            }
           } catch {
             // Keep basic command so player still opens
           }
@@ -1618,17 +1871,22 @@ Ouça o áudio completo abaixo com máxima atenção.
       };
       if (inferredMedia.action === 'play' || inferredMedia.action === 'open') {
         try {
-          const resolved = await resolveMediaSearch({
-            mode: inferredMedia.mode,
-            query: inferredMedia.query,
-            orderedQueue: inferredMedia.orderedQueue,
-          });
-          mediaCommand = {
-            ...mediaCommand,
-            items: resolved.items,
-            providersUsed: resolved.providersUsed,
-            hasYoutubeKey: resolved.hasYoutubeKey,
-          };
+          const resolved = await resolveMediaWithBudget(
+            {
+              mode: inferredMedia.mode,
+              query: inferredMedia.query,
+              orderedQueue: inferredMedia.orderedQueue,
+            },
+            1200,
+          );
+          if (resolved) {
+            mediaCommand = {
+              ...mediaCommand,
+              items: resolved.items,
+              providersUsed: resolved.providersUsed,
+              hasYoutubeKey: resolved.hasYoutubeKey,
+            };
+          }
         } catch {
           // Keep command payload
         }
@@ -1734,8 +1992,9 @@ Ouça o áudio completo abaixo com máxima atenção.
   onEvent?.({ type: 'preview', result: baseResult });
 
   const ttsStart = Date.now();
+  const skipRemoteTtsForSpeed = ttsStart - startedAt > 1250 || replyText.length > 320;
   const audioBase64 =
-    params.speak && activeAiClient
+    params.speak && activeAiClient && !skipRemoteTtsForSpeed
       ? await synthesizeSpeechWav(activeAiClient, replyText)
       : null;
   const ttsMs = params.speak ? Date.now() - ttsStart : 0;

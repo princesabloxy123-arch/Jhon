@@ -22,7 +22,7 @@ export interface PWAInstallState {
 interface PWAInstallButtonProps {
   pwaInstall: PWAInstallState;
   isRegistered: boolean;
-  variant?: 'header' | 'panel-card' | 'floating-top-left';
+  variant?: 'header' | 'panel-card' | 'floating-top-left' | 'inline-pill';
   onRequestRegister?: () => void;
 }
 
@@ -41,7 +41,11 @@ export function PWAInstallButton({
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
 
   // Inside drawer header / panel card, keep strictly visible to registered users
-  if (variant !== 'floating-top-left' && !isRegistered) {
+  if (
+    variant !== 'floating-top-left' &&
+    variant !== 'inline-pill' &&
+    !isRegistered
+  ) {
     return null;
   }
 
@@ -268,7 +272,8 @@ export function PWAInstallButton({
     );
   }
 
-  if (variant === 'floating-top-left') {
+  if (variant === 'floating-top-left' || variant === 'inline-pill') {
+    const isInline = variant === 'inline-pill';
     return (
       <>
         <button
@@ -280,7 +285,11 @@ export function PWAInstallButton({
               ? 'Aplicativo já instalado • Ver status'
               : 'Notificação: Instalar App (Exige cadastro e senha)'
           }
-          className={`absolute top-4 left-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[#070d1c]/90 hover:bg-sky-500/25 border backdrop-blur-md transition-colors ${
+          className={`${
+            isInline
+              ? 'inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[34px] rounded-xl whitespace-nowrap shrink-0'
+              : 'absolute top-4 left-4 z-20 inline-flex items-center gap-2 px-3.5 py-2 rounded-full'
+          } bg-[#070d1c]/90 hover:bg-sky-500/25 border backdrop-blur-md transition-colors ${
             isInstalled
               ? 'border-emerald-400/45 text-emerald-100 shadow-[0_0_16px_rgba(16,185,129,0.2)]'
               : 'jhon-slow-blink border-sky-400/55 text-sky-100'
@@ -288,10 +297,10 @@ export function PWAInstallButton({
         >
           <span className="relative flex items-center justify-center">
             {isInstalled ? (
-              <CheckCircle2 className="w-4 h-4 text-emerald-300" aria-hidden="true" />
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" aria-hidden="true" />
             ) : (
               <>
-                <Download className="w-4 h-4 text-sky-300" aria-hidden="true" />
+                <Download className="w-3.5 h-3.5 text-sky-300" aria-hidden="true" />
                 <span
                   aria-hidden="true"
                   className="jhon-slow-dot-blink absolute -top-1 -right-1 w-2 h-2 rounded-full bg-amber-400 shadow-[0_0_8px_rgba(251,191,36,0.9)]"
@@ -299,13 +308,13 @@ export function PWAInstallButton({
               </>
             )}
           </span>
-          <span className="text-xs font-medium tracking-wide">
-            {isInstalled ? 'App Instalado' : 'Instalar App'}
+          <span className="text-xs font-semibold tracking-wide">
+            {isInstalled ? 'App' : 'Instalar App'}
           </span>
           {!isInstalled && (
-            <span className="inline-flex items-center gap-1 pl-1.5 border-l border-white/15 text-[10px] font-semibold text-amber-200">
+            <span className="hidden sm:inline-flex items-center gap-1 pl-1.5 border-l border-white/15 text-[10px] font-semibold text-amber-200">
               <Bell className="w-3 h-3 text-amber-300 jhon-slow-dot-blink" aria-hidden="true" />
-              <span className="hidden sm:inline">Com senha</span>
+              <span>Com senha</span>
             </span>
           )}
         </button>

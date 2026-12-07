@@ -278,6 +278,94 @@ export function getConfiguredCustomAiSlots(): CustomAiSlot[] {
   return slots;
 }
 
+export interface CustomAudioSlot {
+  id: string;
+  label: string;
+  url: string;
+  key: string;
+  model: string;
+  isWhisperCompatible: boolean;
+}
+
+export function getConfiguredCustomAudioSlots(): CustomAudioSlot[] {
+  const slots: CustomAudioSlot[] = [];
+  const seen = new Set<string>();
+
+  const pushAudio = (
+    id: string,
+    label: string,
+    rawUrl: string | undefined,
+    rawKey: string | undefined,
+    rawModel: string | undefined,
+    allowKeyless = false,
+  ) => {
+    const url = normalizeSafeEndpointUrl(rawUrl);
+    const key = (rawKey || '').trim();
+    if (!url || (!key && !allowKeyless)) return;
+    const model = (rawModel || '').trim() || 'whisper-large-v3-turbo';
+    const sig = `${url}::${key}::${model}`;
+    if (seen.has(sig)) return;
+    seen.add(sig);
+    const isWhisperCompatible = /\/audio\/transcriptions\/?$/i.test(url);
+    slots.push({ id, label, url, key, model, isWhisperCompatible });
+  };
+
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  if (groqKey) {
+    pushAudio(
+      'audio-groq-whisper',
+      'Groq Whisper Turbo',
+      'https://api.groq.com/openai/v1/audio/transcriptions',
+      groqKey,
+      'whisper-large-v3-turbo',
+    );
+  }
+
+  const openAiKey = process.env.OPENAI_API_KEY?.trim();
+  if (openAiKey) {
+    pushAudio(
+      'audio-openai-whisper',
+      'OpenAI Whisper',
+      'https://api.openai.com/v1/audio/transcriptions',
+      openAiKey,
+      'whisper-1',
+    );
+  }
+
+  const defaultAudioUrl = process.env.CUSTOM_AUDIO_API_URL?.trim();
+  const defaultAudioKey = process.env.CUSTOM_AUDIO_API_KEY?.trim() || '';
+  const defaultAudioModel =
+    process.env.CUSTOM_AUDIO_MODEL?.trim() || 'whisper-large-v3-turbo';
+  if (defaultAudioUrl) {
+    pushAudio(
+      'audio-custom-main',
+      'Custom Áudio Principal',
+      defaultAudioUrl,
+      defaultAudioKey,
+      defaultAudioModel,
+      true,
+    );
+  }
+
+  for (let i = 1; i <= 10; i++) {
+    const u =
+      process.env[`CUSTOM_AUDIO_API_URL_${i}`]?.trim() ||
+      (process.env[`CUSTOM_AUDIO_API_KEY_${i}`]?.trim() ? defaultAudioUrl : '');
+    const k = process.env[`CUSTOM_AUDIO_API_KEY_${i}`]?.trim() || defaultAudioKey;
+    const m =
+      process.env[`CUSTOM_AUDIO_MODEL_${i}`]?.trim() || defaultAudioModel;
+    if (u) {
+      pushAudio(`audio-custom-${i}`, `Custom Áudio #${i}`, u, k, m, true);
+    }
+  }
+
+  return slots;
+}
+
+export function hasFastCustomAudioStt(): boolean {
+  return getConfiguredCustomAudioSlots().length > 0;
+}
+
 export function markPoolSlotSuccess(slotId: string, latencyMs?: number): void {
   const h = getOrInitHealth(slotId);
   h.cooldownUntilMs = 0;
@@ -549,16 +637,17 @@ export async function invokeCustomAiSlot(
     speak?: boolean;
     userLocation?: { lat: number; lng: number };
     timeoutMs?: number;
+    maxTokens?: number;
   },
 ): Promise<CustomAiCallResult> {
   const startedAt = Date.now();
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 12000);
+  const timeout = setTimeout(() => controller.abort(), params.timeoutMs ?? 3600);
 
   try {
-    const historyMsgs = (params.history ?? []).slice(-6).map((h) => ({
+    const historyMsgs = (params.history ?? []).slice(-4).map((h) => ({
       role: h.role === 'user' ? 'user' : 'assistant',
-      content: h.text.slice(0, 800),
+      content: h.text.slice(0, 600),
     }));
 
     const messagesPayload: Array<{ role: string; content: string }> = [];
@@ -584,7 +673,8 @@ export async function invokeCustomAiSlot(
       ? {
           model: slot.model,
           messages: messagesPayload,
-          temperature: 0.5,
+          temperature: 0.4,
+          max_tokens: params.maxTokens ?? 260,
         }
       : {
           model: slot.model,
@@ -594,6 +684,7 @@ export async function invokeCustomAiSlot(
           messages: messagesPayload,
           language: 'pt-BR',
           speak: Boolean(params.speak),
+          max_tokens: params.maxTokens ?? 260,
           ...(params.audioBase64
             ? {
                 audioBase64: params.audioBase64,
@@ -716,7 +807,7 @@ export async function runCustomAiPoolFailover(params: {
   const cooldownSlots = allSlots.filter((s) => !isPoolSlotReady(s.id));
   // Try ready nodes first, then automatically sweep remaining nodes so every unlocked API is tested if 1 fails
   const ordered = [...readySlots, ...cooldownSlots];
-  const batchSize = Math.max(1, Math.min(4, params.maxWavesConcurrency ?? 3));
+  const batchSize = Math.max(1, Math.min(6, params.maxWavesConcurrency ?? 6));
 
   for (let i = 0; i < ordered.length; i += batchSize) {
     const batch = ordered.slice(i, i + batchSize);
@@ -733,7 +824,7 @@ export async function runCustomAiPoolFailover(params: {
             imageBase64: params.imageBase64,
             speak: params.speak,
             userLocation: params.userLocation,
-            timeoutMs: params.timeoutMs ?? 12000,
+            timeoutMs: params.timeoutMs ?? 3800,
           }),
         ),
       );
@@ -750,6 +841,9 @@ export async function transcribeViaCustomWhisperPool(
   audioBase64: string,
   mimeType = 'audio/webm',
 ): Promise<string | null> {
+  const slots = getConfiguredCustomAudioSlots();
+  if (slots.length === 0) return null;
+
   const cleanMime = (mimeType || 'audio/webm').split(';')[0] || 'audio/webm';
   const ext = cleanMime.includes('mp4')
     ? 'mp4'
@@ -759,69 +853,99 @@ export async function transcribeViaCustomWhisperPool(
         ? 'wav'
         : 'webm';
 
-  const whisperProviders: Array<{ url: string; key?: string; model: string }> = [
-    {
-      url: 'https://api.groq.com/openai/v1/audio/transcriptions',
-      key: process.env.GROQ_API_KEY?.trim(),
-      model: 'whisper-large-v3-turbo',
-    },
-    {
-      url: 'https://api.openai.com/v1/audio/transcriptions',
-      key: process.env.OPENAI_API_KEY?.trim(),
-      model: 'whisper-1',
-    },
-  ];
-
   const audioBuffer = Buffer.from(audioBase64, 'base64');
-  for (const provider of whisperProviders) {
-    if (!provider.key) continue;
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 9000);
-    try {
-      const form = new FormData();
-      form.append(
-        'file',
-        new Blob([audioBuffer], { type: cleanMime }),
-        `voice.${ext}`,
-      );
-      form.append('model', provider.model);
-      form.append('language', 'pt');
 
+  const queryOne = async (provider: CustomAudioSlot): Promise<string> => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    try {
+      if (provider.isWhisperCompatible) {
+        const form = new FormData();
+        form.append(
+          'file',
+          new Blob([audioBuffer], { type: cleanMime }),
+          `voice.${ext}`,
+        );
+        form.append('model', provider.model);
+        form.append('language', 'pt');
+
+        const res = await fetch(provider.url, {
+          method: 'POST',
+          signal: controller.signal,
+          headers: provider.key ? { Authorization: `Bearer ${provider.key}` } : {},
+          body: form,
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = (await res.json()) as { text?: string };
+        const text = (json.text || '').trim();
+        if (!text) throw new Error('Empty transcript');
+        return text;
+      }
+
+      // Custom generic audio JSON endpoint
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        'x-project-name': 'Jhon-Hologram-AI',
+      };
+      if (provider.key) {
+        headers.Authorization = `Bearer ${provider.key}`;
+        headers['x-api-key'] = provider.key;
+      }
       const res = await fetch(provider.url, {
         method: 'POST',
         signal: controller.signal,
-        headers: {
-          Authorization: `Bearer ${provider.key}`,
-        },
-        body: form,
+        headers,
+        body: JSON.stringify({
+          mode: 'transcribe',
+          model: provider.model,
+          language: 'pt-BR',
+          audioBase64,
+          mimeType: cleanMime,
+          prompt:
+            'Transcreva apenas o áudio falado em português do Brasil (pt-BR), sem comentários.',
+        }),
       });
-      if (!res.ok) continue;
-      const json = (await res.json()) as { text?: string };
-      const text = (json.text || '').trim();
-      if (text) return text;
-    } catch {
-      // Continue to next Whisper API
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const json = (await res.json()) as Record<string, unknown>;
+      const text =
+        (typeof json.transcript === 'string' && json.transcript.trim()) ||
+        (typeof json.text === 'string' && json.text.trim()) ||
+        '';
+      if (!text) throw new Error('Empty custom audio transcript');
+      return text;
     } finally {
       clearTimeout(timer);
     }
-  }
+  };
 
-  return null;
+  try {
+    return await Promise.race([
+      Promise.any(slots.map((slot) => queryOne(slot))),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2200)),
+    ]);
+  } catch {
+    return null;
+  }
 }
 
 export async function runParallelCustomSidekick(params: {
   prompt: string;
   systemInstruction?: string;
+  history?: Array<{ role: 'user' | 'robot'; text: string }>;
   userLocation?: { lat: number; lng: number };
+  audioBase64?: string;
+  mimeType?: string;
+  speak?: boolean;
   budgetMs?: number;
+  maxTokens?: number;
 }): Promise<CustomAiCallResult | null> {
   const allSlots = getConfiguredCustomAiSlots().filter((s) =>
     isPoolSlotReady(s.id),
   );
   if (allSlots.length === 0) return null;
 
-  const raceSlots = allSlots.slice(0, 3);
-  const timeoutMs = params.budgetMs ?? 5500;
+  const raceSlots = allSlots.slice(0, 8);
+  const timeoutMs = params.budgetMs ?? 1900;
 
   try {
     return await Promise.race([
@@ -830,9 +954,13 @@ export async function runParallelCustomSidekick(params: {
           invokeCustomAiSlot(slot, {
             prompt: params.prompt,
             systemInstruction: params.systemInstruction,
+            history: params.history,
+            audioBase64: params.audioBase64,
+            mimeType: params.mimeType,
             userLocation: params.userLocation,
-            speak: false,
+            speak: params.speak ?? false,
             timeoutMs,
+            maxTokens: params.maxTokens,
           }),
         ),
       ),

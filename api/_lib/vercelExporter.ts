@@ -219,6 +219,26 @@ export function getProjectManifest(projectRoot: string): ProjectManifest {
         required: false,
       },
       {
+        name: 'CUSTOM_AUDIO_API_URL',
+        description: 'URL da API customizada de Áudio ultra-rápida (Whisper/transcrição + _1..10)',
+        required: false,
+      },
+      {
+        name: 'CUSTOM_AUDIO_API_KEY',
+        description: 'Chave da API customizada de Áudio (+ CUSTOM_AUDIO_API_KEY_1..10)',
+        required: false,
+      },
+      {
+        name: 'CUSTOM_AUDIO_MODEL',
+        description: 'Modelo da API de Áudio (padrão whisper-large-v3-turbo)',
+        required: false,
+      },
+      {
+        name: 'CEREBRAS_API_KEY',
+        description: 'Chave Cerebras para respostas ultra-rápidas em milissegundos',
+        required: false,
+      },
+      {
         name: 'ADMIN_ACCESS_PASSCODE',
         description: 'Senha master do painel Administrador Raimundo Netto (compatível com JHON_ADMIN_PASSCODE)',
         required: false,
